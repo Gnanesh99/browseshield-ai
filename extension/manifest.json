@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "BrowseShield AI",
+  "version": "0.1.0",
+  "description": "Labels pages with a risk level and scans your own project for security issues.",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "BrowseShield AI",
+    "default_popup": "popup/popup.html"
+  },
+  "permissions": ["activeTab"]
+}
