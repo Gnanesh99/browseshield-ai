@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>BrowseShield AI - page rules test</title>
+  <style>
+    body { font-family: system-ui, "Segoe UI", sans-serif; font-size: 14px; margin: 20px; }
+    .pass { color: #1a7f37; font-weight: 600; }
+    .fail { color: #cf222e; font-weight: 600; }
+    td, th { padding: 4px 8px; border-bottom: 1px solid #ddd; text-align: left; vertical-align: top; }
+    #frames iframe { width: 400px; height: 200px; border: 1px solid #ccc; }
+  </style>
+</head>
+<body>
+  <h1>Page rules test</h1>
+  <p>Open this file in Chrome. Each sample page below is loaded into a frame and
+     checked with extension/rules.js. No network calls.</p>
+  <p id="summary">Running…</p>
+  <table>
+    <thead><tr><th>Case</th><th>Result</th><th>Details</th></tr></thead>
+    <tbody id="results"></tbody>
+  </table>
+  <div id="frames"></div>
+
+  <script src="../extension/features.js"></script>
+  <script src="../extension/rules.js"></script>
+  <script>
+    // Ten links helper: `external` of them point to other.example, the rest to the page's site.
+    function links(total, external, ownSite) {
+      let html = "";
+      for (let i = 0; i < total; i++) {
+        const host = i < external ? "https://other" + i + ".example" : "https://" + ownSite;
+        html += '<a href="' + host + '/p' + i + '">link ' + i + "</a> ";
+      }
+      return html;
+    }
+
+    // expected: rule name -> fired (true/false), plus optional exact counts.
+    const CASES = [
+      {
+        name: "plain page, nothing fires",
+        pageUrl: "https://www.example.com/",
+        html: '<p>Hello</p><a href="/about">About</a>',
+        expected: { password_field: false, form_cross_domain: false, hidden_iframe: false,
+                    ip_host: false, many_external_links: false },
+      },
+      {
+        name: "login form posting to the same site",
+        pageUrl: "https://www.example.com/login",
+        html: '<form action="/session" method="post"><input name="u"><input type="password" name="p"></form>',
+        expected: { password_field: true, form_cross_domain: false },
+        counts: { password_field: { password_fields: 1 }, form_cross_domain: { forms: 1, cross_domain_forms: 0 } },
+      },
+      {
+        name: "uppercase TYPE=PASSWORD is found",
+        pageUrl: "https://www.example.com/",
+        html: '<input TYPE="PASSWORD">',
+        expected: { password_field: true },
+      },
+      {
+        name: "form posting to a different domain",
+        pageUrl: "https://www.example.com/login",
+        html: '<form action="https://collector.evil.example/steal"><input type="password"></form>' +
+              '<form><input name="search"></form>',
+        expected: { password_field: true, form_cross_domain: true },
+        counts: { form_cross_domain: { forms: 2, cross_domain_forms: 1 } },
+      },
+      {
+        name: "subdomain of same .co.in site is not cross-domain",
+        pageUrl: "https://www.shop.co.in/cart",
+        html: '<form action="https://pay.shop.co.in/checkout"><input name="card"></form>',
+        expected: { form_cross_domain: false },
+      },
+      {
+        name: "two different .co.uk sites are cross-domain",
+        pageUrl: "https://www.alpha.co.uk/",
+        html: '<form action="https://beta.co.uk/collect"><input name="x"></form>',
+        expected: { form_cross_domain: true },
+      },
+      {
+        name: "mailto and javascript form actions are ignored",
+        pageUrl: "https://www.example.com/",
+        html: '<form action="mailto:a@b.example"></form><form action="javascript:void(0)"></form>',
+        expected: { form_cross_domain: false },
+        counts: { form_cross_domain: { forms: 2, cross_domain_forms: 0 } },
+      },
+      {
+        name: "hidden iframes (display:none and 0x0) are found",
+        pageUrl: "https://www.example.com/",
+        html: '<iframe style="display:none"></iframe><iframe width="0" height="0"></iframe>' +
+              '<iframe style="visibility:hidden"></iframe><iframe width="300" height="150"></iframe>',
+        expected: { hidden_iframe: true },
+        counts: { hidden_iframe: { iframes: 4, hidden_iframes: 3 } },
+      },
+      {
+        name: "visible iframe only",
+        pageUrl: "https://www.example.com/",
+        html: '<iframe width="300" height="150"></iframe>',
+        expected: { hidden_iframe: false },
+      },
+      {
+        name: "IP address as host",
+        pageUrl: "http://192.168.1.10/login",
+        html: "<p>x</p>",
+        expected: { ip_host: true },
+      },
+      {
+        name: "10 links, 9 external (90%) fires",
+        pageUrl: "https://www.example.com/",
+        html: links(10, 9, "www.example.com") + '<a href="#top">top</a><a href="mailto:x@y.example">mail</a>',
+        expected: { many_external_links: true },
+        counts: { many_external_links: { http_links: 10, external_links: 9 } },
+      },
+      {
+        name: "10 links, 8 external (exactly 80%) fires",
+        pageUrl: "https://www.example.com/",
+        html: links(10, 8, "www.example.com"),
+        expected: { many_external_links: true },
+      },
+      {
+        name: "10 links, 7 external (70%) does not fire",
+        pageUrl: "https://www.example.com/",
+        html: links(10, 7, "www.example.com"),
+        expected: { many_external_links: false },
+      },
+      {
+        name: "9 links, all external, too few to fire",
+        pageUrl: "https://www.example.com/",
+        html: links(9, 9, "www.example.com"),
+        expected: { many_external_links: false },
+      },
+      {
+        name: "links to a subdomain of the same site are not external",
+        pageUrl: "https://www.example.com/",
+        html: links(10, 0, "blog.example.com"),
+        expected: { many_external_links: false },
+        counts: { many_external_links: { http_links: 10, external_links: 0 } },
+      },
+      {
+        name: "form added after load is seen",
+        pageUrl: "https://www.example.com/",
+        html: "<div id='slot'></div>",
+        addLater: '<form action="https://evil.example/x"><input type="password"></form>',
+        expected: { password_field: true, form_cross_domain: true },
+      },
+    ];
+
+    function loadFrame(html) {
+      return new Promise((resolve) => {
+        const frame = document.createElement("iframe");
+        frame.onload = () => resolve(frame);
+        frame.srcdoc = "<!DOCTYPE html><html><body>" + html + "</body></html>";
+        document.getElementById("frames").appendChild(frame);
+      });
+    }
+
+    function check(c, result) {
+      const problems = [];
+      for (const [rule, fired] of Object.entries(c.expected)) {
+        if (result.rules[rule].fired !== fired) {
+          problems.push(rule + ": expected " + (fired ? "fired" : "not fired"));
+        }
+      }
+      for (const [rule, counts] of Object.entries(c.counts || {})) {
+        for (const [key, value] of Object.entries(counts)) {
+          if (result.rules[rule].counts[key] !== value) {
+            problems.push(rule + "." + key + ": expected " + value + ", got " + result.rules[rule].counts[key]);
+          }
+        }
+      }
+      return problems;
+    }
+
+    async function runAll() {
+      const tbody = document.getElementById("results");
+      let passed = 0;
+      for (const c of CASES) {
+        const frame = await loadFrame(c.html);
+        const doc = frame.contentDocument;
+        if (c.addLater) doc.getElementById("slot").innerHTML = c.addLater;
+        const result = runPageRules(doc, c.pageUrl);
+        const problems = check(c, result);
+        if (problems.length === 0) passed += 1;
+        const row = tbody.insertRow();
+        row.insertCell().textContent = c.name;
+        const cell = row.insertCell();
+        cell.textContent = problems.length === 0 ? "PASS" : "FAIL";
+        cell.className = problems.length === 0 ? "pass" : "fail";
+        row.insertCell().textContent = problems.join("; ");
+      }
+      const summary = document.getElementById("summary");
+      summary.textContent = passed + " of " + CASES.length + " cases passed";
+      summary.className = passed === CASES.length ? "pass" : "fail";
+    }
+
+    runAll();
+  </script>
+</body>
+</html>
