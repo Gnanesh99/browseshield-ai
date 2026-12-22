@@ -1,0 +1,8 @@
+# Phase 3 (ML). Versions used to produce docs/results.md.
+pandas==3.0.5
+numpy==2.5.3
+scikit-learn==1.10.0
+notebook==7.7.0
+nbconvert==7.18.0
+ipykernel==7.4.0
+pytest==9.1.1

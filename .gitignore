@@ -1,0 +1,6 @@
+# Raw and processed datasets are not committed (source licenses). See docs/dataset.md.
+ml/data/raw/
+ml/data/processed/
+__pycache__/
+.ipynb_checkpoints/
+.pytest_cache/
