@@ -172,12 +172,57 @@ and the counts behind it. All rules together report their run time in ms.
 
 ## 6. Notes for Phase 3
 
-- Chrome normalizes `tab.url` before the extension sees it. It lowercases the
-  scheme and host, adds `/` after a bare host (`http://example.com` becomes
-  `http://example.com/`), converts non-ASCII hosts to punycode and
-  percent-encodes non-ASCII characters in the path. Dataset URLs are raw.
-  To make training values match live values, Phase 3 should put each dataset
-  URL into the same normalized form before computing features. How to do that
-  without a browser is a Phase 3 decision.
+- Chrome normalizes `tab.url` before the extension sees it, and dataset URLs are
+  raw. Phase 3 therefore runs every dataset URL through `normalize_url`
+  (section 7) before computing features.
 - `tests/fixtures/url_cases.json` holds 17 URLs with hand-computed expected
   values for all 18 features. The Python implementation must pass all of them.
+
+## 7. URL normalization (`normalize_url`, Python, Phase 3)
+
+Chrome shows `tab.url` in a normalized form, so the extension always computes
+features on normalized URLs. Training data must be in the same form.
+`ml/features.py` `normalize_url(url)` follows the WHATWG URL Standard (which
+Chrome follows for http and https) and returns `None` if the URL is rejected.
+The features (section 4) are then computed on the returned string.
+
+1. Remove leading and trailing characters with code point `<= U+0020`. Remove
+   every tab, LF and CR anywhere in the string.
+2. The scheme is the text before the first `:`. It must match
+   `^[A-Za-z][A-Za-z0-9+.-]*$` and, lowercased, be `http` or `https`.
+   Otherwise reject.
+3. In the rest: the fragment is everything after the first `#`; then the query
+   is everything after the first `?`. What remains has every `\` replaced by `/`
+   and its leading `/` characters removed.
+4. The authority is up to the first `/`; the path is from that `/` (or `/` if
+   there is none). User info is split off at the last `@`.
+5. Host and port: an `[...]` host must close with `]`; otherwise the port starts at
+   the first `:`. The port must be ASCII digits and `<= 65535`; leading zeros are
+   dropped; the default port (80 for http, 443 for https) is removed.
+6. Host:
+   - `[IPv6]` is rewritten in compressed lowercase form (`[2001:DB8:0::1]` becomes `[2001:db8::1]`).
+   - Otherwise percent-decode it. An ASCII host is lowercased. A non-ASCII host
+     is converted label by label to punycode (`xn--...`, Python's IDNA 2003
+     codec) and lowercased.
+   - Reject an empty host or one containing any of: C0 controls, space, `# / : < > ? @ [ \ ] ^ | %`, U+007F.
+   - If the last label (ignoring one trailing empty label) is all digits or
+     `0x` + hex digits, the host must parse as IPv4 in any WHATWG form
+     (decimal, octal with leading `0`, hex with `0x`, 1 to 4 parts) and is rewritten as
+     dotted decimal (`0x7f.0.0.1` and `2130706433` both become `127.0.0.1`).
+     If it does not parse, reject.
+7. Path: split on `/`. Segments `.` and `%2e` (any case) are dropped; `..`,
+   `.%2e`, `%2e.`, `%2e%2e` remove the previous segment. If such a segment is the
+   last one, the path ends with `/`. Other segments are percent-encoded.
+8. Percent-encoding: characters `< U+0020` or `> U+007E`, plus the set for the
+   part, become `%XX` per UTF-8 byte, uppercase hex. Existing `%XX` stays.
+   Path: `` space " # < > ? ` { } ``. Query: `` space " # < > ' ``.
+   Fragment: `` space " < > ` ``. User info: `` space " # < > ? ` { } / : ; = @ [ \ ] ^ | ``.
+9. Output: `scheme://` + user info and `@` (if any) + host + `:port` (if any) +
+   path + `?query` (if a `?` was present, even if empty) + `#fragment` (if a
+   `#` was present).
+
+**Checked against Chromium.** Phase 3 compares `normalize_url` with
+`new URL(url).href` in Chromium for every dataset URL and keeps only URLs where
+both agree. The agreement rate is in `docs/results.md`. One known difference:
+Chromium accepts a space inside a host (it becomes `%20`); `normalize_url`
+rejects it.

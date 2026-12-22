@@ -13,6 +13,7 @@ Downloaded files are treated as data only: they are parsed, never executed.
 """
 
 import argparse
+import bisect
 import csv
 import io
 import json
@@ -25,6 +26,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 
 import pandas as pd
 
@@ -38,8 +40,10 @@ PROCESSED = ML_DIR / "data" / "processed"
 
 OPENPHISH_REPO = RAW / "openphish" / "public_feed.git"
 OPENPHISH_CSV = RAW / "openphish" / "openphish_urls.csv"
-TRANCO_ZIP = RAW / "tranco" / "top-1m.csv.zip"
+TRANCO_ZIP = RAW / "tranco" / "top-1m.csv.zip"      # daily list download (used on 2026-12-22)
+TRANCO_CSV = RAW / "tranco" / "tranco_79Z6X.csv"     # same list, permanent link
 COMMONCRAWL_CSV = RAW / "commoncrawl" / "commoncrawl_urls.csv"
+CC_CLUSTER_IDX = RAW / "commoncrawl" / "cluster.idx"
 CANDIDATES_CSV = PROCESSED / "candidates.csv"
 DATASET_CSV = PROCESSED / "dataset.csv"
 STATS_JSON = PROCESSED / "dataset_stats.json"
@@ -49,7 +53,7 @@ CC_INDEX = "CC-MAIN-2026-51"
 CC_DOMAINS = 3000          # Tranco domains sampled for legitimate URLs
 CC_TOP_N = 100_000         # sampled uniformly from Tranco ranks 1..CC_TOP_N
 CC_URLS_PER_DOMAIN = 3
-CC_DELAY_SECONDS = 1.0
+CC_DELAY_SECONDS = 0.2
 MAX_URLS_PER_HOST = 5
 USER_AGENT = "BrowseShield-dataset-builder/0.1 (student research project)"
 
@@ -81,90 +85,102 @@ def collect_openphish():
 
 
 # ---------------------------------------------------------------------------
-# Step 2: Tranco domains + Common Crawl index -> legitimate URLs with paths
+# Step 2: Tranco domains + Common Crawl index files -> legitimate URLs with paths
 # ---------------------------------------------------------------------------
 
 def read_tranco():
-    with zipfile.ZipFile(TRANCO_ZIP) as z:
-        text = z.read("top-1m.csv").decode("utf-8")
+    if TRANCO_CSV.exists():
+        text = TRANCO_CSV.read_text(encoding="utf-8")
+    else:
+        with zipfile.ZipFile(TRANCO_ZIP) as z:
+            text = z.read("top-1m.csv").decode("utf-8")
     rows = csv.reader(io.StringIO(text))
     return [(int(rank), domain) for rank, domain in rows]
 
 
-def _cdx_get(extra_params, filters=True):
-    base = [("output", "json")]
-    if filters:
-        base += [("filter", "status:200"), ("filter", "mime:text/html")]
-    params = urllib.parse.urlencode(base + extra_params)
-    req = urllib.request.Request(f"https://index.commoncrawl.org/{CC_INDEX}-index?{params}",
-                                 headers={"User-Agent": USER_AGENT})
-    for attempt in range(8):
+class ClusterIndex:
+    """Common Crawl's cluster.idx: the first index key of every compressed block."""
+
+    def __init__(self, path):
+        self.keys, self.blocks = [], []
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                key, cdx_file, offset, length, _ = line.rstrip("\n").split("\t")
+                self.keys.append(key)
+                self.blocks.append((cdx_file, int(offset), int(length)))
+
+    def blocks_for(self, lo, hi):
+        """Ids of the blocks that may hold keys in [lo, hi)."""
+        first = max(0, bisect.bisect_right(self.keys, lo) - 1)
+        last = max(first, bisect.bisect_left(self.keys, hi) - 1)
+        return list(range(first, last + 1))
+
+
+def surt_range(domain):
+    """SURT key range for a domain and all its subdomains: com,example) ... com,example-"""
+    surt = ",".join(reversed(features.ascii_lower(domain).split(".")))
+    return surt + ")", surt + "-", (surt + ")", surt + ",")
+
+
+def fetch_block(cdx_file, offset, length):
+    url = f"https://data.commoncrawl.org/cc-index/collections/{CC_INDEX}/indexes/{cdx_file}"
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
+                                               "Range": f"bytes={offset}-{offset + length - 1}"})
+    for attempt in range(5):
         try:
-            with urllib.request.urlopen(req, timeout=90) as resp:
-                return resp.read().decode("utf-8")
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
-                return ""          # no captures
-            if e.code in (429, 500, 502, 503, 504):
-                time.sleep(min(60, 10 * (attempt + 1)))
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return zlib.decompress(resp.read(), 16 + zlib.MAX_WBITS).decode("utf-8", "replace")
+        except (urllib.error.URLError, TimeoutError, zlib.error):
+            time.sleep(5 * (attempt + 1))
+    return None
+
+
+def domain_urls(index, domain, rng):
+    """Distinct HTML pages (status 200) of domain and its subdomains, from one random block."""
+    lo, hi, prefixes = surt_range(domain)
+    candidates = index.blocks_for(lo, hi)
+    rng.shuffle(candidates)
+    for block_id in candidates[:3]:          # a block may hold only other domains' keys
+        text = fetch_block(*index.blocks[block_id])
+        if text is None:
+            return None
+        found = {}
+        for line in text.splitlines():
+            key, timestamp, data = line.split(" ", 2)
+            if not key.startswith(prefixes) or key in found:
                 continue
-            raise
-        except (urllib.error.URLError, TimeoutError):
-            time.sleep(min(60, 10 * (attempt + 1)))
-    return None                    # gave up
+            record = json.loads(data)
+            if record.get("status") == "200" and record.get("mime") == "text/html" \
+                    and not record["url"].lower().endswith("/robots.txt"):
+                found[key] = (record["url"], timestamp)
+        if found:
+            return list(found.values())
+        time.sleep(CC_DELAY_SECONDS)
+    return []
 
 
-def cdx_query(domain, rng):
-    """Distinct captured URLs for domain and its subdomains, from one random index page."""
-    base = [("url", domain), ("matchType", "domain")]
-    # The page count is wrong (0) when filters are added, so ask without them.
-    info = _cdx_get(base + [("showNumPages", "true")], filters=False)
-    if info is None:
-        return None
-    if info == "":
-        return []
-    pages = max(1, int(json.loads(info)["pages"]))
-    time.sleep(CC_DELAY_SECONDS)
-    page = rng.randrange(pages)
-    text = _cdx_get(base + [("page", str(page)), ("collapse", "urlkey"), ("fl", "url,timestamp")])
-    if text is None:
-        return None
-    return [json.loads(line) for line in text.splitlines() if line]
-
-
-def collect_commoncrawl():
+def collect_commoncrawl(limit=None):
     tranco = [row for row in read_tranco() if row[0] <= CC_TOP_N]
     rng = random.Random(SEED)
-    sample = rng.sample(tranco, CC_DOMAINS)
-    COMMONCRAWL_CSV.parent.mkdir(parents=True, exist_ok=True)
-    done = set()
-    if COMMONCRAWL_CSV.exists():   # resume after an interruption
-        done = set(pd.read_csv(COMMONCRAWL_CSV)["domain"].unique())
-    new_file = not COMMONCRAWL_CSV.exists()
-    with open(COMMONCRAWL_CSV, "a", newline="", encoding="utf-8") as f:
+    sample = rng.sample(tranco, CC_DOMAINS)[:limit]
+    index = ClusterIndex(CC_CLUSTER_IDX)
+    out = COMMONCRAWL_CSV if limit is None else COMMONCRAWL_CSV.with_suffix(".test.csv")
+    failed = empty = 0
+    with open(out, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        if new_file:
-            w.writerow(["domain", "tranco_rank", "url", "timestamp"])
-        failed = 0
+        w.writerow(["domain", "tranco_rank", "url", "timestamp"])
         for i, (rank, domain) in enumerate(sample):
-            if domain in done:
-                continue
-            rows = cdx_query(domain, rng)
+            rows = domain_urls(index, domain, rng)
             if rows is None:
                 failed += 1
-                w.writerow([domain, rank, "", ""])   # marks the domain as tried
-            else:
-                rows = [r for r in rows if not r["url"].lower().endswith("/robots.txt")]
-                picked = rng.sample(rows, min(CC_URLS_PER_DOMAIN, len(rows)))
-                for r in picked:
-                    w.writerow([domain, rank, r["url"], r["timestamp"]])
-                if not picked:
-                    w.writerow([domain, rank, "", ""])
-            f.flush()
-            if (i + 1) % 100 == 0:
-                print(f"  {i + 1}/{len(sample)} domains, {failed} failed", flush=True)
+            elif not rows:
+                empty += 1
+            for url, timestamp in rng.sample(rows or [], min(CC_URLS_PER_DOMAIN, len(rows or []))):
+                w.writerow([domain, rank, url, timestamp])
+            if (i + 1) % 250 == 0:
+                print(f"  {i + 1}/{len(sample)} domains, {failed} failed, {empty} with no pages", flush=True)
             time.sleep(CC_DELAY_SECONDS)
-    print(f"Common Crawl: done -> {COMMONCRAWL_CSV}")
+    print(f"Common Crawl: {len(sample)} domains, {failed} failed, {empty} with no pages -> {out}")
 
 
 # ---------------------------------------------------------------------------
@@ -195,17 +211,23 @@ def make_candidates():
 # Step 4: clean, balance and compute features
 # ---------------------------------------------------------------------------
 
+def _counts(df):
+    """Rows per class as {"legitimate": n, "phishing": n}."""
+    c = df["label"].value_counts()
+    return {"legitimate": int(c.get(0, 0)), "phishing": int(c.get(1, 0))}
+
+
 def build(chrome_json):
     df = pd.read_csv(CANDIDATES_CSV, dtype={"url": str, "raw_url": str}, keep_default_na=False)
     chrome = json.loads(pathlib.Path(chrome_json).read_text(encoding="utf-8"))
     if len(chrome) != len(df):
         raise SystemExit("chrome json does not line up with candidates.csv")
     df["chrome_url"] = [c if c is not None else "" for c in chrome]
-    stats = {"raw": df.groupby("label").size().to_dict()}
+    stages = [("1. collected", _counts(df))]
+    stats = {}
 
-    rejected = df["url"] == ""
-    stats["rejected_by_normalizer"] = df[rejected].groupby("label").size().to_dict()
-    df = df[~rejected]
+    df = df[df["url"] != ""]
+    stages.append(("2. valid http(s) after normalize_url", _counts(df)))
     mismatch = df["url"] != df["chrome_url"]
     stats["normalizer_vs_chromium"] = {
         "compared": int(len(df)), "agree": int((~mismatch).sum()),
@@ -213,27 +235,29 @@ def build(chrome_json):
         "examples": df[mismatch][["raw_url", "url", "chrome_url"]].head(10).to_dict("records"),
     }
     df = df[~mismatch]
+    stages.append(("3. normalize_url agrees with Chromium", _counts(df)))
 
-    before = len(df)
     df = df.drop_duplicates(subset=["url", "label"])
-    stats["duplicates_removed"] = before - len(df)
+    stages.append(("4. exact duplicates removed", _counts(df)))
     both = df.groupby("url")["label"].nunique()
     conflict_urls = set(both[both > 1].index)
     df = df[~df["url"].isin(conflict_urls)]
-    stats["urls_in_both_classes_removed"] = len(conflict_urls)
+    stats["urls_in_both_classes"] = len(conflict_urls)
+    stages.append(("5. URLs in both classes removed", _counts(df)))
 
     df = df.assign(host=[features.ascii_lower(features.parse_url(u)["host"]) for u in df["url"]])
     df = df.assign(site_domain=[features.site_domain(h) for h in df["host"]])
-    before = df.groupby("label").size().to_dict()
     df = (df.sample(frac=1, random_state=SEED)
             .groupby(["label", "host"], group_keys=False).head(MAX_URLS_PER_HOST))
-    stats["after_host_cap"] = df.groupby("label").size().to_dict()
-    stats["before_host_cap"] = before
+    stages.append((f"6. at most {MAX_URLS_PER_HOST} URLs per host", _counts(df)))
 
-    n = int(df.groupby("label").size().min())
-    df = df.groupby("label", group_keys=False).apply(lambda g: g.sample(n, random_state=SEED))
+    # Balance: keep every row of the smaller class and a simple random sample
+    # (seed 42, without replacement) of the same size from the larger class.
+    n = int(df["label"].value_counts().min())
+    df = pd.concat([df[df["label"] == label].sample(n, random_state=SEED) for label in (0, 1)])
     df = df.sort_values(["label", "url"]).reset_index(drop=True)
-    stats["final_per_class"] = n
+    stages.append(("7. balanced by random undersampling", _counts(df)))
+    stats["counts_by_stage"] = [{"stage": name, **c} for name, c in stages]
 
     feats = pd.DataFrame([features.extract_url_features(u) for u in df["url"]])
     out = pd.concat([df[["url", "label", "source", "date", "host", "site_domain"]], feats], axis=1)
