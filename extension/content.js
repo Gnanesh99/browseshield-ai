@@ -39,22 +39,22 @@ async function scorePage() {
 }
 
 function el(tag, className, text) {
-  const node = document.createElement(tag);
+  const node = Document.prototype.createElement.call(document, tag);
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;   // plain text only
   return node;
 }
 
-// The banner lives in a closed shadow root, so the page's CSS cannot restyle it and
-// the page's scripts cannot reach into it. It warns but does not block typing.
+// The banner lives in a closed shadow root, so the page's CSS and scripts cannot reach into it.
+// The page's CSS can still style the outer element, unless our rules for it are !important.
+// A script of the page can remove or cover the banner; that cannot be prevented here.
+// It warns but does not block typing. scorePage() runs once, so there is only one banner.
 function showBanner(result) {
-  if (document.getElementById("browseshield-ai-warning")) return;
   const host = el("div");
-  host.id = "browseshield-ai-warning";
   const root = host.attachShadow({ mode: "closed" });
   const style = el("style");
   style.textContent = `
-    :host { all: initial; }
+    :host { all: initial !important; display: block !important; }
     .box { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;
       font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1f2328;
       background: #fff4e5; border-bottom: 3px solid #d4a72c; padding: 10px 16px;
@@ -74,10 +74,10 @@ function showBanner(result) {
   dismiss.addEventListener("click", () => host.remove());
   box.append(dismiss);
   root.append(style, box);
-  document.documentElement.append(host);
+  dom.get(Document, document, "documentElement").append(host);
 }
 
-if (document.querySelector('input[type="password" i]')) scorePage();
-document.addEventListener("focusin", (event) => {
+if (dom.all(document, 'input[type="password" i]').length > 0) scorePage();
+EventTarget.prototype.addEventListener.call(document, "focusin", (event) => {
   if (isPasswordInput(event.target)) scorePage();
 }, true);

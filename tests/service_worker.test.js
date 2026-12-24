@@ -21,6 +21,20 @@ const EXTENSION = path.resolve(process.env.BROWSESHIELD_EXTENSION || path.join(_
 const DEMO = path.join(__dirname, "warning_demo.html");
 const WAIT_MS = 15_000;
 
+// Ways a page can try to switch the warning off without any script (Phase 9 security review).
+// A form or the document gives a field named "x" back as its own property x, so a field can
+// replace a built-in method.
+const HOSTILE = {
+  "an element with the banner's old id": '<div id="browseshield-ai-warning"></div>',
+  "page CSS that hides the banner": `<style>html > div { display: none !important; opacity: 0 !important;
+    visibility: hidden !important; pointer-events: none !important; transform: scale(0) !important; }</style>`,
+  "a form with fields named like DOM methods": `<form action="https://evil.example/"><input type="password">
+    ${["getAttribute", "querySelectorAll", "textContent", "closest", "parentElement"]
+    .map((name) => `<input name="${name}">`).join("")}</form>`,
+  "images named like document methods": ["querySelector", "querySelectorAll", "title", "defaultView", "createElement",
+    "documentElement", "addEventListener"].map((name) => `<img name="${name}" alt="">`).join(""),
+};
+
 function findBrowser() {
   if (process.env.BROWSESHIELD_CHROME) return process.env.BROWSESHIELD_CHROME;
   const windows = [process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"], process.env.LOCALAPPDATA]
@@ -112,7 +126,8 @@ before(async () => {
   profile = fs.mkdtempSync(path.join(os.tmpdir(), "browseshield-test-"));
   server = http.createServer((request, response) => {
     response.setHeader("Content-Type", "text/html; charset=utf-8");
-    response.end(fs.readFileSync(DEMO));
+    const attack = HOSTILE[decodeURIComponent(request.url.slice(1))] || "";
+    response.end(fs.readFileSync(DEMO, "utf8").replace("</body>", () => `${attack}</body>`));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   browser = new Browser(file, profile);
@@ -149,23 +164,46 @@ test("the service worker starts, loads its files and listens", { timeout: 40_000
   assert.ok(running, `The service worker does not run. Last state: ${last}`);
 });
 
-test("the fake login page gets the High Risk banner", { timeout: 40_000 }, async () => {
+// Opens a page and returns the text of the banner, or undefined. Also says if it can be seen.
+async function bannerOn(page) {
   const { targetId } = await browser.send("Target.createTarget",
-    { url: `http://127.0.0.1:${server.address().port}/` });
+    { url: `http://127.0.0.1:${server.address().port}/${encodeURIComponent(page)}` });
   const session = await browser.attach(targetId);
-  const text = await until(async () => {
+  const found = await until(async () => {
     // pierce: the banner is in a closed shadow root, which page scripts cannot read
     const { root } = await browser.send("DOM.getDocument", { depth: -1, pierce: true }, session);
-    const all = (node) => [node, ...(node.children || []), ...(node.shadowRoots || [])]
-      .flatMap((item) => (item === node ? [node] : all(item)));
-    const host = all(root).find((node) => (node.attributes || []).includes("browseshield-ai-warning"));
-    if (!host) return false;
-    return all(host).map((node) => node.nodeValue).filter(Boolean).join(" | ");
+    const all = (node) => [node, ...[...(node.children || []), ...(node.shadowRoots || [])].flatMap(all)];
+    const texts = (node) => all(node).map((item) => item.nodeValue).filter(Boolean).join(" | ");
+    const host = all(root).find((node) => (node.shadowRoots || []).some((shadow) => /BrowseShield AI:/.test(texts(shadow))));
+    return host && { text: texts(host), id: host.backendNodeId };
   });
-  assert.ok(text, "No banner: the service worker did not answer the page.");
-  assert.match(text, /BrowseShield AI: High Risk/);
-  assert.match(text, /PayPal/);
+  if (!found) return undefined;
+  const { object } = await browser.send("DOM.resolveNode", { backendNodeId: found.id }, session);
+  const { result } = await browser.send("Runtime.callFunctionOn", { objectId: object.objectId, returnByValue: true,
+    functionDeclaration: `function () {
+      const style = getComputedStyle(this);
+      return Document.prototype.elementFromPoint.call(document, 30, 15) === this && style.opacity === "1"
+        && style.visibility === "visible" && style.transform === "none";
+    }` }, session);
+  return { text: found.text, visible: result.value };
+}
+
+test("the fake login page gets the High Risk banner", { timeout: 40_000 }, async () => {
+  const banner = await bannerOn("");
+  assert.ok(banner, "No banner: the service worker did not answer the page.");
+  assert.match(banner.text, /BrowseShield AI: High Risk/);
+  assert.match(banner.text, /PayPal/);
+  assert.ok(banner.visible);
 });
+
+for (const name of Object.keys(HOSTILE)) {
+  test(`the banner still appears on a page with ${name}`, { timeout: 40_000 }, async () => {
+    const banner = await bannerOn(name);
+    assert.ok(banner, "No banner");
+    assert.match(banner.text, /BrowseShield AI: High Risk/);
+    assert.ok(banner.visible, "The banner is in the page but cannot be seen");
+  });
+}
 
 test("innerHTML is refused on every extension page", { timeout: 40_000 }, async () => {
   const pages = fs.readdirSync(EXTENSION, { recursive: true }).map(String)

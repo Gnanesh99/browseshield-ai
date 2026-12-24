@@ -2,6 +2,45 @@
 
 Only measured numbers are written here. Each section says when and how they were measured.
 
+## Phase 9: security review (2026-12-24)
+
+The whole project was reviewed, not only the last change: once by hand and once by a separate
+Claude agent that could only read the code (started with Claude Code's `/security-review`).
+Each finding was reproduced before it was fixed, except where the table says otherwise. All
+of them were in the code that was already on `main`.
+
+| # | Severity | Finding | Reproduced | Status |
+|---|---|---|---|---|
+| 1 | Medium | Protect: a page with an element that has the banner's id got **no banner** | yes, in Chromium | fixed: the id is gone |
+| 2 | Medium | Protect: the page's CSS could hide the banner | yes, in Chromium | fixed |
+| 3 | Medium | Protect: a form field named like a DOM method (`getAttribute`) stopped the page rules, so there was **no banner** and no risk level | yes, in Chromium | fixed; one failing rule also no longer stops the others |
+| 4 | Medium | Audit: secrets in the code line of **other** findings were shown in 23 of 33 tried forms, such as `login("admin", "...")`, `Authorization: "Basic ..."`, `getenv("API_KEY", "...")` | yes, with made-up secrets | fixed for all 33 and for 9 more forms; see the limit below |
+| 5 | Low | Audit: a secret that was found was not hidden in other findings for `password: str = "..."` and for the password in `mysql://user:...@host` | in the code, then by a test | fixed |
+| 6 | Low | Audit: a token pasted alone on a line of `requirements.txt` was quoted in the report | in the code, then by a test | fixed |
+| 7 | Low | Audit: a comment ending in `\` hid the next package from the check, without a message | in the code, then by a test | fixed: same rule as pip |
+| 8 | Low | Audit: an entry in one lockfile could hide the lockfile of another folder | in the code, then by a test | fixed |
+| 9 | Low | Audit: 5,000 findings on one line took 28.7 s after the scan's own time limit | yes | fixed: 0.04 s |
+| 10 | Info | A program of the same user, or one that takes port 8765 first, can receive the ZIP and the token | in the code | not fixed: a limitation |
+| 11 | Info | A script of the page can remove or cover the banner | in the code | not fixed: cannot be prevented by an extension |
+
+**Limit of number 4:** masking works with patterns. A secret made only of ordinary letters, in a place
+where no word like "password" or "token" comes before it in quotes, can still be shown.
+Because more is hidden now, some harmless text in the code lines is hidden too.
+
+**Checked without a finding:** 19 requests to the running service (wrong, missing and double Host,
+Origin and token, a website's preflight, WebSocket): all wrong ones were refused and none got a CORS header.
+Also read: ZIP extraction, the commands and environment of the tools, temporary folders, logs,
+manifest permissions, content security policy, messages between the parts, the HTML report and `ml/`.
+A review can miss problems. This is not a guarantee.
+
+| Check after the fixes (Linux) | Result |
+|---|---|
+| Python tests | 390 passed, 3 skipped (1 needs internet, 2 are for Windows only) |
+| Extension tests | 148 passed, 1 skipped |
+| The 4 new hostile-page tests on the old extension | 3 fail |
+| `tests/rules_test.html` in Chromium | all rows PASS |
+| Sample apps | same as before: 45 planted, 37 found, 1 false flag |
+
 ## Bug: files saved as UTF-16 were not read (found and fixed 2026-12-24)
 
 **How it was found:** the user uploaded a real project on Windows. Its `requirements.txt` has

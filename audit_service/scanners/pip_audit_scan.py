@@ -9,7 +9,7 @@ warning, so it gets a file we write ourselves: only "name==version" lines.
 import json
 import re
 
-from .findings import Finding, shorten
+from .findings import Finding, mask_token, shorten
 from .rule_texts import RULES
 from .run_tool import find_tool, run_tool, tool_version
 from .text_files import CANNOT_DECODE, CannotDecode, read_text
@@ -48,7 +48,7 @@ def read_requirements(text):
     pins, skipped = [], []
     lines = iter(enumerate(text.splitlines(), 1))
     for number, line in lines:
-        while line.endswith("\\"):
+        while line.endswith("\\") and not line.lstrip().startswith("#"):   # like pip: a comment ends here
             line = line[:-1] + " " + next(lines, (0, ""))[1]
         line = re.sub(r"(^|\s)#.*", "", line)
         line = re.sub(r"\s--hash[= ]\S+", "", line).strip()
@@ -64,7 +64,7 @@ def read_requirements(text):
         elif _ADDRESS.match(line):
             skipped.append((number, "is an address or a local path, not a package from PyPI"))
         elif name := _NAME_ONLY.match(line):
-            skipped.append((number, f"{name[1]} has no exact version (==)"))
+            skipped.append((number, f"{mask_token(name[1])} has no exact version (==)"))
         elif "\ufffd" in line:
             skipped.append((number, "has characters that cannot be decoded"))
         else:

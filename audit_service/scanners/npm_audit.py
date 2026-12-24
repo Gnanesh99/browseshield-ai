@@ -155,9 +155,9 @@ def scan_npm(project, work):
     for package_json in manifests:
         folder = package_json.parent
         name = package_json.relative_to(project).as_posix()
-        if folder in covered:
-            continue   # a workspace, listed in a lockfile further up
         lock_path = next((folder / lock for lock in LOCKFILES if (folder / lock).is_file()), None)
+        if folder in covered and lock_path is None:
+            continue   # a workspace, listed in a lockfile further up
         if lock_path is None:
             other = next((lock for lock in ("yarn.lock", "pnpm-lock.yaml", "bun.lock") if (folder / lock).is_file()),
                          None)
