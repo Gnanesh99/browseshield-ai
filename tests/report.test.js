@@ -287,7 +287,7 @@ test("the policy of the extension pages is strict", () => {
   assert.deepStrictEqual(manifest.content_security_policy, {
     extension_pages: "default-src 'none'; script-src 'self'; style-src 'self'; " +
       "connect-src 'self' http://127.0.0.1:8765; object-src 'none'; base-uri 'none'; form-action 'none'; " +
-      "frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'",
+      "frame-ancestors 'none'",
   });
 });
 

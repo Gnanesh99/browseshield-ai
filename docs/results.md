@@ -8,15 +8,53 @@ Only measured numbers are written here. Each section says when and how they were
 |---|---|
 | All Python tests on Linux | 197 passed, 3 skipped (1 needs internet, 2 are for Windows only) |
 | The online test, run separately against the real registries | 1 passed |
-| Extension tests (`node --test tests/*.test.js`) | 140 passed, 0 failed, 1 skipped (needs local-only data) |
+| Extension tests (`node --test tests/*.test.js`), after the service worker fix | 142 passed, 0 failed, 1 skipped (needs local-only data) |
 
-The extension tests use a small stand-in for the page, because a browser test library is
-not in the PRD. So the pages were also run once in a real browser:
+### Bug: the service worker did not start (found by the user, fixed)
 
-### Pages with the content security policy and Trusted Types on
+**What the user saw** in Chrome on Windows with the first Phase 8 version: "Service worker
+registration failed. Status code: 15" and "Failed to execute 'importScripts' on
+'WorkerGlobalScope': This document requires 'TrustedScriptURL' assignment."
 
-Chromium 159.0.8154.112 on the Linux VM, with the real extension and the real service. This
-was a one-time check; its script is not part of the project.
+**Cause:** a mistake in our manifest, not a Windows problem. The policy had
+`require-trusted-types-for 'script'; trusted-types 'none'`. It also applies to the service
+worker, where it forbids the plain file names in `importScripts(...)`. The worker stopped at
+its first line. **Effect: Protect showed no warning banner on any page.** The popup still
+worked, because it calculates the risk level itself. The same failure was reproduced on
+Linux in Chromium 159.0.8154.112.
+
+**Why our check missed it:** it listened for errors on the pages only, not in the service
+worker, and it never opened the warning demo page. The browser also lists a worker whose
+script has crashed, so seeing it in the list proved nothing.
+
+**Fix:** only those two directives were removed. The rest of the policy is unchanged.
+
+| Measured in Chromium 159.0.8154.112 on Linux | Before the fix | After the fix |
+|---|---|---|
+| Service worker | not running, no function loaded | running, all files loaded, listening |
+| `tests/warning_demo.html` | no banner | High Risk banner, with PayPal in the reasons |
+| New test `tests/service_worker.test.js` | 2 of 2 fail | 2 of 2 pass |
+
+The new test starts the real extension in an installed Chrome or Chromium. It asks the
+worker for its state and functions, and needs the banner to appear. Without a browser it
+fails instead of being skipped.
+
+**What protection changed:** Chrome no longer refuses `innerHTML` on our own pages. If
+someone added such code later, text from a ZIP could create elements, such as a false
+message or link. Measured with `innerHTML` and an `<img onerror>` on both pages: the element
+was accepted, but its script was still blocked by `script-src 'self'`. Our code has no
+`innerHTML`, and a test still fails if any is added. The hostile-text tests are unchanged.
+
+**Not measured yet:** the fix and the new test in Chrome on Windows.
+
+### Pages with the content security policy on
+
+The report tests use a small stand-in for the page, so the pages were also run in a real
+browser. First with Trusted Types on, then again after the fix above, with the same results
+except for `innerHTML`.
+
+Chromium 159.0.8154.112 on the Linux VM, with the real extension and the real service. The
+script of this check is not part of the project.
 
 | Part | Result |
 |---|---|
@@ -25,7 +63,7 @@ was a one-time check; its script is not part of the project.
 | Report | works: 41 findings of the two sample apps and two hostile files, in the right order; each severity filter showed as many findings as its count |
 | Download | works: one HTML file with the same 41 findings, and the same finding text as the page |
 | Policy errors on our pages and in the downloaded file | 0 |
-| `innerHTML` tried on the upload page | blocked by Trusted Types |
+| `innerHTML` tried on the upload page | blocked by Trusted Types before the fix; accepted after it, but scripts in it do not run |
 | Requests to another local port and to a website | blocked by the policy |
 | A script added to the downloaded file | blocked by the file's own policy |
 | Extension storage after the scans | only the service token |

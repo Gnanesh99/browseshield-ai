@@ -157,6 +157,15 @@ On WSL or Linux:
 .venv/bin/python -m pytest tests
 ```
 
+Extension tests, on any system (needs Node.js and Chrome; Chrome runs without a window and
+with its own empty profile):
+
+```powershell
+node --test
+```
+
+If Chrome is not found, set `BROWSESHIELD_CHROME` to the full path of `chrome.exe`.
+
 Expected against found on the sample apps (the numbers in `docs/results.md`):
 
 ```powershell
