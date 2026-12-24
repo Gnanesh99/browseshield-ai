@@ -106,12 +106,20 @@ def test_skipped_list_is_capped_but_counted(run):
 
 
 def test_skipped_folders_are_not_extracted_or_counted(run):
-    folders = ["node_modules", ".git", "venv", "__pycache__", "dist", "build"]
+    folders = ["node_modules", ".git", "venv", ".venv", "__pycache__", "dist", "build"]
     entries = [("a.js", "1"), ("web/Node_Modules/x/index.js", "1"), ("src/build.js", "1")]
     entries += [(f"{folder}/{i}.js", "1") for folder in folders for i in range(3)]
     result = run(make_zip(entries), extracted_files=2)
     assert extracted(run) == ["a.js", "src/build.js"]
     assert result.skipped_folders == {folder: 3 for folder in folders} | {"node_modules": 4}
+
+
+def test_env_files_are_extracted_but_venv_folder_is_not(run):
+    result = run(make_zip([(".env", "A=1"), ("config/.env.local", "B=2"), (".venv/lib/x.py", "1"),
+                           ("api/.venv/.env", "C=3")]))
+    assert extracted(run) == [".env", "config/.env.local"]
+    assert result.skipped_folders == {".venv": 2}
+    assert result.skipped_files_total == 0
 
 
 def test_link_inside_skipped_folder_is_only_skipped(run):

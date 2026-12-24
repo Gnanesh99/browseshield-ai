@@ -28,7 +28,7 @@ class Limits:
 
 
 # Folders that are never extracted and do not count toward extracted_files.
-SKIPPED_FOLDERS = ("node_modules", ".git", "venv", "__pycache__", "dist", "build")
+SKIPPED_FOLDERS = ("node_modules", ".git", "venv", ".venv", "__pycache__", "dist", "build")
 
 ALLOWED_EXTENSIONS = frozenset({
     # JavaScript / TypeScript and Python

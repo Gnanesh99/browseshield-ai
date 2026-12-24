@@ -11,7 +11,7 @@ headless Chromium. **Not yet run on Windows.**
 
 | Check | Result |
 |---|---|
-| All Python tests (`python -m pytest tests/`) | 131 passed, 87 of them new in this phase |
+| All Python tests (`python -m pytest tests/`) | 132 passed, 88 of them new in this phase |
 | Extension tests (`node --test tests/*.test.js`) | 121 passed, 0 failed, 1 skipped (needs local-only data) |
 
 What the new tests cover:
@@ -50,7 +50,7 @@ Checked in Chromium with the real extension and service:
    loses power during a check, the temporary folder stays until the service is next
    started at least one hour later.
 3. **Deleted means a normal file delete.** The disk is not overwritten.
-4. **Skipped content is not checked:** `node_modules`, `.git`, `venv`, `__pycache__`,
+4. **Skipped content is not checked:** `node_modules`, `.git`, `venv`, `.venv`, `__pycache__`,
    `dist` and `build` at any depth, and file types not on the allowed list. A project
    that keeps its own source in a folder called `build` or `dist` is not covered there.
 
