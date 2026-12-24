@@ -23,6 +23,7 @@
   <div id="frames"></div>
 
   <script src="../extension/features.js"></script>
+  <script src="../extension/brand.js"></script>
   <script src="../extension/rules.js"></script>
   <script>
     // Ten links helper: `external` of them point to other.example, the rest to the page's site.
@@ -42,7 +43,8 @@
         pageUrl: "https://www.example.com/",
         html: '<p>Hello</p><a href="/about">About</a>',
         expected: { password_field: false, form_cross_domain: false, hidden_iframe: false,
-                    ip_host: false, many_external_links: false },
+                    ip_host: false, many_external_links: false, brand_lookalike: false,
+                    brand_content: false },
       },
       {
         name: "login form posting to the same site",
@@ -142,6 +144,44 @@
         html: "<div id='slot'></div>",
         addLater: '<form action="https://evil.example/x"><input type="password"></form>',
         expected: { password_field: true, form_cross_domain: true },
+      },
+      {
+        name: "brand look-alike address",
+        pageUrl: "https://paypa1.com/signin",
+        html: "<p>Hello</p>",
+        expected: { brand_lookalike: true, brand_content: false },
+        counts: { brand_lookalike: { brands_matched: 1, lookalike_tokens: 1 } },
+      },
+      {
+        name: "PayPal login page on another site",
+        pageUrl: "https://account-help.example/login",
+        html: '<title>PayPal: Log in</title><form action="/x"><img alt="PayPal logo"><input type="password"></form>',
+        expected: { brand_lookalike: false, brand_content: true, password_field: true },
+        counts: { brand_content: { brands_mentioned: 1 } },
+      },
+      {
+        name: "PayPal login page on paypal.com",
+        pageUrl: "https://www.paypal.com/signin",
+        html: '<title>PayPal: Log in</title><form action="/x"><img alt="PayPal logo"><input type="password"></form>',
+        expected: { brand_lookalike: false, brand_content: false },
+      },
+      {
+        name: "brand named in the text of a password form",
+        pageUrl: "https://files.example/view",
+        html: '<div><p>Sign in with your Microsoft account to view the file</p><div><input type="password"></div></div>',
+        expected: { brand_content: true },
+      },
+      {
+        name: "news page naming a brand, no password field",
+        pageUrl: "https://news.example/today",
+        html: "<h1>Google opens a new office</h1>",
+        expected: { brand_content: true, password_field: false },
+      },
+      {
+        name: "brand named only in body text far from any form",
+        pageUrl: "https://shop.example/",
+        html: "<h1>Shop</h1><p>We accept PayPal.</p>",
+        expected: { brand_content: false },
       },
     ];
 

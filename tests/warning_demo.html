@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>PayPal: Log in (BrowseShield AI warning demo)</title>
+</head>
+<body>
+  <!-- A fake login page for testing the on-page warning. Nothing is sent anywhere:
+       the form's submit button is disabled. The brand name on a site that is not
+       PayPal's, plus a password form posting to another site, are two strong signs. -->
+  <h1>PayPal</h1>
+  <p>Test page for BrowseShield AI. Do not enter real details.</p>
+  <form action="https://collect.invalid/login" method="post" onsubmit="return false">
+    <label>Email <input type="email" name="email"></label><br>
+    <label>Password <input type="password" name="password"></label><br>
+    <button type="submit" disabled>Log in</button>
+  </form>
+</body>
+</html>

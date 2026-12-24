@@ -10,21 +10,30 @@
   <p class="label">Current tab</p>
   <p id="tab-url" class="url">Loading…</p>
 
-  <h2>Model</h2>
-  <p id="model-status" class="status">Loading…</p>
-  <p id="model-probability" class="probability hidden"></p>
-  <p id="model-note" class="status hidden">Raw score only. Labels come in Phase 5.</p>
+  <h2>Risk level</h2>
+  <p id="risk-level" class="level">Loading…</p>
+  <ul id="risk-reasons" class="reasons hidden"></ul>
+  <p class="note">This is an automatic estimate, not a guarantee. Check the address before entering any details.</p>
 
   <h2>Page rules</h2>
   <p id="rules-status" class="status">Loading…</p>
   <table id="rules-table" class="hidden"><tbody></tbody></table>
 
-  <h2>URL features</h2>
-  <p id="features-status" class="status">Loading…</p>
-  <table id="features-table" class="hidden"><tbody></tbody></table>
+  <details>
+    <summary>Details</summary>
+    <h2>Model</h2>
+    <p id="model-status" class="status">Loading…</p>
+    <p id="model-probability" class="probability hidden"></p>
+
+    <h2>URL features</h2>
+    <p id="features-status" class="status">Loading…</p>
+    <table id="features-table" class="hidden"><tbody></tbody></table>
+  </details>
 
   <script src="../features.js"></script>
+  <script src="../brand.js"></script>
   <script src="../model.js"></script>
+  <script src="../scorer.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

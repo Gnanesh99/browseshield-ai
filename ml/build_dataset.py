@@ -9,6 +9,14 @@ Run from the repo root, one step at a time:
   python ml/build_dataset.py build --chrome-json PATH   # clean, balance, compute features
   python ml/build_dataset.py parity        # compare Python features with extension/features.js (Node)
 
+Phase 5 demonstration pages (docs/results.md), from the same Common Crawl crawl:
+
+  python ml/build_dataset.py phish-captures  # index lines of OpenPhish URLs captured by the crawl
+  python ml/build_dataset.py demo-pages      # fetch the page captures, pick 20 + 20, write ml/data/demo_pages.csv
+
+The captured pages go to ml/data/raw/demo_pages/ and are never committed. Only the list of
+URLs and capture ids (ml/data/demo_pages.csv) is committed.
+
 Raw inputs live in ml/data/raw/ and outputs in ml/data/processed/ (both not committed).
 Downloaded files are treated as data only: they are parsed, never executed.
 """
@@ -16,10 +24,12 @@ Downloaded files are treated as data only: they are parsed, never executed.
 import argparse
 import bisect
 import csv
+import hashlib
 import io
 import json
 import pathlib
 import random
+import re
 import subprocess
 import sys
 import time
@@ -58,6 +68,16 @@ CC_URLS_PER_DOMAIN = 3
 CC_DELAY_SECONDS = 0.2
 MAX_URLS_PER_HOST = 20
 USER_AGENT = "BrowseShield-dataset-builder/0.1 (student research project)"
+
+# Phase 5 demonstration pages
+PHISH_FIRST_SEEN_FROM = "2026-11-01"    # OpenPhish URLs first seen from here ...
+PHISH_FIRST_SEEN_TO = "2026-12-15"      # ... to the end of the crawl (captures 2026-12-01 to 12-14)
+PHISH_CAPTURES_CSV = RAW / "commoncrawl" / "phish_captures.csv"
+DEMO_DIR = RAW / "demo_pages"
+DEMO_CSV = ML_DIR / "data" / "demo_pages.csv"   # committed: URLs and capture ids only
+DEMO_PER_CLASS = 20
+DEMO_LOGIN_PATHS = ["/login", "/signin", "/account/login", "/accounts/login", "/user/login", "/auth/login"]
+LOOKUP_THREADS = 8
 
 
 # ---------------------------------------------------------------------------
@@ -394,10 +414,179 @@ def parity():
         raise SystemExit("PARITY FAILED: do not train")
 
 
+# ---------------------------------------------------------------------------
+# Phase 5: demonstration pages (real HTML captures, opened offline)
+# ---------------------------------------------------------------------------
+
+def cc_key(url):
+    """Common Crawl SURT key of a normalized URL ('www.' dropped, path lowercased)."""
+    host, _, path = url.split("://", 1)[1].partition("/")
+    host = host.split(":")[0]
+    if host.startswith("www."):
+        host = host[4:]
+    return ",".join(reversed(host.split("."))) + ")/" + path.lower()
+
+
+def collect_phish_captures():
+    """Index lines of OpenPhish URLs (first seen in the crawl window) found in the crawl."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    op = pd.read_csv(OPENPHISH_CSV)
+    op = op[(op["first_seen"] >= PHISH_FIRST_SEEN_FROM) & (op["first_seen"] < PHISH_FIRST_SEEN_TO)]
+    index = ClusterIndex(CC_CLUSTER_IDX)
+    want = {}
+    for url, first_seen in zip(op["url"], op["first_seen"]):
+        normalized = features.normalize_url(url)
+        if normalized:
+            want.setdefault(cc_key(normalized), []).append((url, first_seen))
+    blocks = {}
+    for key in want:
+        blocks.setdefault(max(0, bisect.bisect_right(index.keys, key) - 1), []).append(key)
+    print(f"{len(op)} OpenPhish URLs, {len(want)} keys, {len(blocks)} index blocks")
+
+    def lookup(block_id):
+        text = fetch_block(*index.blocks[block_id])
+        if text is None:
+            return None
+        keys, rows = set(blocks[block_id]), []
+        for line in text.splitlines():
+            key, timestamp, data = line.split(" ", 2)
+            if key in keys:
+                rows += [[key, url, first_seen, timestamp, data] for url, first_seen in want[key]]
+        return rows
+
+    failed = found = 0
+    with open(PHISH_CAPTURES_CSV, "w", newline="", encoding="utf-8") as f, \
+            ThreadPoolExecutor(LOOKUP_THREADS) as pool:
+        w = csv.writer(f)
+        w.writerow(["key", "openphish_url", "first_seen", "timestamp", "record"])
+        for future in as_completed([pool.submit(lookup, b) for b in blocks]):
+            rows = future.result()
+            if rows is None:
+                failed += 1
+                continue
+            w.writerows(rows)
+            found += len(rows)
+    print(f"{found} index lines, {failed} blocks failed -> {PHISH_CAPTURES_CSV}")
+
+
+def fetch_warc_body(filename, offset, length):
+    """The HTTP response body of one WARC record (Range request, then gunzip)."""
+    req = urllib.request.Request(f"https://data.commoncrawl.org/{filename}",
+                                 headers={"User-Agent": USER_AGENT,
+                                          "Range": f"bytes={offset}-{offset + length - 1}"})
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                record = zlib.decompress(resp.read(), 16 + zlib.MAX_WBITS)
+            break
+        except (urllib.error.URLError, TimeoutError, zlib.error):
+            time.sleep(5 * (attempt + 1))
+    else:
+        return None, None
+    _warc_headers, _, http = record.partition(b"\r\n\r\n")
+    http_headers, _, body = http.partition(b"\r\n\r\n")
+    content_type = "text/html"
+    for line in http_headers.split(b"\r\n")[1:]:
+        name, _, value = line.partition(b":")
+        if name.strip().lower() == b"content-type":
+            content_type = value.strip().decode("latin-1")
+    return body, content_type
+
+
+PASSWORD_INPUT = re.compile(rb"<input[^>]*\btype\s*=\s*[\"']?password", re.IGNORECASE)
+
+
+def save_capture(kind, url, timestamp, record):
+    """Fetch a capture into DEMO_DIR. Returns a row for demo_pages.csv, or None."""
+    body, content_type = fetch_warc_body(record["filename"], int(record["offset"]), int(record["length"]))
+    if body is None:
+        return None
+    capture_id = f"{record['filename']}#{record['offset']}:{record['length']}"
+    name = hashlib.sha256(capture_id.encode()).hexdigest()[:16] + ".html"
+    (DEMO_DIR / name).write_bytes(body)
+    return {"kind": kind, "url": url, "cc_timestamp": timestamp, "capture_id": capture_id,
+            "content_type": content_type, "file": name,
+            "has_password_input": int(bool(PASSWORD_INPUT.search(body)))}
+
+
+def capture_record(index, key, prefix=False):
+    """First status-200 HTML capture whose key equals key (or starts with key? if prefix)."""
+    for block_id in index.blocks_for(key, key + "~"):
+        text = fetch_block(*index.blocks[block_id])
+        for line in (text or "").splitlines():
+            k, timestamp, data = line.split(" ", 2)
+            if k == key or (prefix and k.startswith(key + "?")):
+                record = json.loads(data)
+                if record.get("status") == "200" and record.get("mime") == "text/html":
+                    return timestamp, record
+    return None
+
+
+def make_demo_pages():
+    DEMO_DIR.mkdir(parents=True, exist_ok=True)
+    rows = []
+
+    # Phishing: captures taken after the URL was first seen, status 200, HTML,
+    # with a password input in the captured HTML. 20 drawn with the seed.
+    caps = pd.read_csv(PHISH_CAPTURES_CSV, dtype=str)
+    candidates = []
+    for _, c in caps.iterrows():
+        record = json.loads(c["record"])
+        captured = pd.Timestamp(c["timestamp"], tz="UTC")
+        if record.get("status") == "200" and record.get("mime") == "text/html" \
+                and captured >= pd.Timestamp(c["first_seen"]):
+            candidates.append((c["openphish_url"], c["timestamp"], record))
+    by_url = {}
+    for url, timestamp, record in sorted(candidates, key=lambda x: (x[0], x[1])):
+        by_url.setdefault(url, (url, timestamp, record))
+    print(f"phishing: {len(caps)} index lines, {len(by_url)} URLs captured after first seen (200, HTML)")
+    phishing = []
+    for url, timestamp, record in sorted(by_url.values(), key=lambda x: x[0]):
+        # The page is opened under the URL it was captured at (it can differ from the
+        # feed URL in http/https or "www."); the feed URL is kept as openphish_url.
+        row = save_capture("phishing", record["url"], timestamp, record)
+        if row and row["has_password_input"]:
+            row["openphish_url"] = url
+            phishing.append(row)
+    print(f"phishing: {len(phishing)} of them have a password input in the captured HTML")
+    if len(phishing) < DEMO_PER_CLASS:
+        raise SystemExit(f"Only {len(phishing)} phishing captures with a password input: stop and ask.")
+    rows += random.Random(SEED).sample(phishing, DEMO_PER_CLASS)
+
+    # Legitimate: the first 20 Tranco domains (by rank) with a homepage capture.
+    # For each, a login page capture with a password input if one exists, else the homepage.
+    index = ClusterIndex(CC_CLUSTER_IDX)
+    legit = []
+    for rank, domain in read_tranco():
+        if len(legit) == DEMO_PER_CLASS:
+            break
+        home = capture_record(index, cc_key(f"https://{domain}/"))
+        if home is None:
+            continue
+        chosen = None
+        for path in DEMO_LOGIN_PATHS:
+            found = capture_record(index, cc_key(f"https://{domain}{path}"), prefix=True)
+            if found:
+                row = save_capture("legitimate_login", found[1]["url"], found[0], found[1])
+                if row and row["has_password_input"]:
+                    chosen = row
+                    break
+        if chosen is None:
+            chosen = save_capture("legitimate_homepage", home[1]["url"], home[0], home[1])
+        if chosen:
+            chosen["tranco_rank"] = rank
+            legit.append(chosen)
+        time.sleep(CC_DELAY_SECONDS)
+    rows += legit
+    pd.DataFrame(rows).to_csv(DEMO_CSV, index=False)
+    print(f"{len(rows)} demo pages -> {DEMO_CSV}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("step", choices=["openphish", "commoncrawl", "homepages", "candidates", "build", "parity"])
+    parser.add_argument("step", choices=["openphish", "commoncrawl", "homepages", "candidates", "build",
+                                         "parity", "phish-captures", "demo-pages"])
     parser.add_argument("--chrome-json", help="Chromium new URL().href for each candidate (build step)")
     args = parser.parse_args()
     if args.step == "openphish":
@@ -412,6 +601,10 @@ def main():
         if not args.chrome_json:
             parser.error("build needs --chrome-json")
         build(args.chrome_json)
+    elif args.step == "phish-captures":
+        collect_phish_captures()
+    elif args.step == "demo-pages":
+        make_demo_pages()
     else:
         parity()
 

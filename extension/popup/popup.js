@@ -1,11 +1,12 @@
 // Popup for BrowseShield AI.
-// Shows the current tab's URL, the model's raw phishing probability (model.js),
-// the page rules (run by the content script when asked) and the URL features.
-// Phase 4 shows only the raw probability. Labels come in Phase 5.
+// Shows the current tab's risk level with one reason line per indicator (scorer.js),
+// the page rules (run by the content script when asked), and, under Details, the
+// model's raw probability (model.js) and the URL features (features.js).
 
 const URL_UNAVAILABLE = "URL not available for this page";
 const MODEL_UNAVAILABLE = "Model not available";
 const RULES_UNAVAILABLE = "Page rules not available. Reload the page and try again.";
+const RISK_UNAVAILABLE = "Risk level not available. Reload the page and try again.";
 
 function addRow(table, cells, className) {
   const row = table.tBodies[0].insertRow();
@@ -31,6 +32,7 @@ function showFeatures(url) {
   showTable("features-status", "features-table", "");
 }
 
+// Returns the probability, or null if the model could not be used.
 async function showModel(url) {
   const status = document.getElementById("model-status");
   try {
@@ -47,14 +49,15 @@ async function showModel(url) {
     probabilityElement.textContent =
       `Phishing probability (raw model output): ${probability.toFixed(3)}`;
     probabilityElement.classList.remove("hidden");
-    document.getElementById("model-note").classList.remove("hidden");
     status.textContent =
       `Model load ${loadMs.toFixed(1)} ms, prediction ${predictMs.toFixed(2)} ms`;
     console.log(`BrowseShield AI model load took ${loadMs.toFixed(1)} ms, ` +
       `prediction took ${predictMs.toFixed(3)} ms, probability ${probability}`);
+    return probability;
   } catch (error) {
     console.error("BrowseShield AI model error:", error);
     status.textContent = MODEL_UNAVAILABLE;
+    return null;
   }
 }
 
@@ -62,6 +65,7 @@ function countsText(counts) {
   return Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(", ");
 }
 
+// Returns the rules object, or null if the content script did not answer.
 async function showRules(tabId) {
   const status = document.getElementById("rules-status");
   let result;
@@ -72,7 +76,7 @@ async function showRules(tabId) {
   }
   if (!result || !result.rules) {
     status.textContent = RULES_UNAVAILABLE;
-    return;
+    return null;
   }
   const table = document.getElementById("rules-table");
   for (const [name, rule] of Object.entries(result.rules)) {
@@ -80,6 +84,25 @@ async function showRules(tabId) {
       rule.fired ? "fired" : "");
   }
   showTable("rules-status", "rules-table", `Rules took ${result.duration_ms.toFixed(2)} ms`);
+  return result.rules;
+}
+
+function showRisk(probability, rules) {
+  const levelElement = document.getElementById("risk-level");
+  if (!rules) {
+    levelElement.textContent = RISK_UNAVAILABLE;
+    return;
+  }
+  const risk = scoreRisk(probability, rules);
+  levelElement.textContent = risk.text;
+  levelElement.className = `level ${risk.level}`;
+  const list = document.getElementById("risk-reasons");
+  for (const reason of risk.reasons) {
+    const item = document.createElement("li");
+    item.textContent = reason;
+    list.append(item);
+  }
+  list.classList.toggle("hidden", risk.reasons.length === 0);
 }
 
 async function init() {
@@ -92,14 +115,15 @@ async function init() {
   }
   if (!tab || !tab.url) {
     urlElement.textContent = URL_UNAVAILABLE;
-    document.getElementById("model-status").textContent = URL_UNAVAILABLE;
-    document.getElementById("features-status").textContent = URL_UNAVAILABLE;
-    document.getElementById("rules-status").textContent = URL_UNAVAILABLE;
+    for (const id of ["risk-level", "model-status", "features-status", "rules-status"]) {
+      document.getElementById(id).textContent = URL_UNAVAILABLE;
+    }
     return;
   }
   urlElement.textContent = tab.url;
   showFeatures(tab.url);
-  await Promise.all([showModel(tab.url), showRules(tab.id)]);
+  const [probability, rules] = await Promise.all([showModel(tab.url), showRules(tab.id)]);
+  showRisk(probability, rules);
 }
 
 init();
