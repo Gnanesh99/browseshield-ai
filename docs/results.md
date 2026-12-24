@@ -4,9 +4,10 @@ Only measured numbers are written here. Each section says when and how they were
 
 ## Bug: files saved as UTF-16 were not read (found and fixed 2026-12-24)
 
-**How it was found:** the user uploaded a real project on Windows. Its `requirements.txt` had
-45 packages with exact versions, but every line was reported as "is an address or not a plain
-package", and the Python check as "Could not run".
+**How it was found:** the user uploaded a real project on Windows. Its `requirements.txt` has
+22 packages with exact versions, but every line was reported as "is an address or not a plain
+package", and the Python check as "Could not run". (An earlier version of this page said 45.
+That number came from the bug itself: the wrongly read file seemed to have 45 lines.)
 
 **Cause:** PowerShell's `pip freeze > requirements.txt` writes UTF-16 with a byte order mark
 (BOM). The service read every file as UTF-8. Our tests only had UTF-8 files, so they missed it.
@@ -45,8 +46,17 @@ secret masked. The sample apps gave the same numbers as before (45 planted, 37 f
 | The new tests for this bug, on the old code | 21 fail |
 
 **Limits that remain:** UTF-16 without a BOM is reported but not checked. In files with an old
-Windows encoding, accents show as `�` in the evidence. **Not measured yet:** the fix on the
-user's PC with the original project.
+Windows encoding, accents show as `�` in the evidence.
+
+**After the fix, measured by the user** (Windows, Chrome, the original project, online box ticked):
+
+| Check | Result |
+|---|---|
+| Code scan | done, 8 files checked |
+| npm | nothing to check, no `package.json` |
+| Python | done, 22 packages looked up; advisories for dnspython 2.8.0, flask 2.3.3 and werkzeug 3.1.8 |
+| Findings | 6: 2 High, 4 Medium |
+| `pytest` | 245 passed, 2 skipped, 75.38 s |
 
 ## Phase 8: security report (measured 2026-12-24)
 
@@ -108,7 +118,9 @@ run.) A test fails if any HTML page of the extension lacks the line or has it to
 The policy lets the popup and the service worker connect to the Audit service, because Chrome
 has one policy for all of them. Their code does not do so: Protect makes no network calls.
 
-**Not measured yet:** the fix and the new test in Chrome on Windows.
+**Measured by the user in Chrome on Windows:** after the fix, the errors on the extensions page
+were cleared and did not come back, and the Audit link in the popup opens the Audit page. **Not
+measured yet on Windows:** the banner on the demo page and `tests/service_worker.test.js`.
 
 ### Pages with the content security policy on
 
@@ -143,8 +155,9 @@ service's answer. A failed code scan was also put into the answer: the headline 
 result: nothing could be checked".
 
 **Not measured:** the popup was opened as a page in a tab, with the test telling it which
-tab to look at, because the test could not open it from the toolbar icon. The report has
-not been checked on Windows yet.
+tab to look at, because the test could not open it from the toolbar icon. The user
+did this in Chrome on Windows, and its Audit link works. A real project was also scanned and its
+report read there (see the section above). The download has not been reported yet.
 
 ### Limitations of the report
 
@@ -273,13 +286,13 @@ were added, one of them for the exact limit (it runs on Windows only).
 | Linux | 194 passed, 3 skipped (1 needs internet, 2 are for Windows only) |
 | Windows Python and Semgrep under Wine: scanner and service tests (98) | 96 passed, 2 skipped (1 needs internet, 1 needs Linux) |
 | Windows Python under Wine: ZIP tests (55, not changed) | 55 passed |
-| The user's Windows PC | **not measured yet** |
+| The user's Windows PC, measured later with the 247 tests of the UTF-16 fix | 245 passed, 2 skipped |
 
 Wine is not Windows. It has no support for this kind of socket file, so a small stand-in
 was used for it; the length limit itself is in Semgrep's own program and was not changed.
 
-**Still not tested on Windows:** npm audit and pip-audit against the real registries, an
-upload from Chrome, deleting folders while antivirus software reads them, scan times, and
+**Still not tested on Windows:** npm audit against the real registry (pip-audit and an upload
+from Chrome worked, see the UTF-16 section above), deleting folders while antivirus software reads them, scan times, and
 the WSL steps.
 
 ### Limitations
