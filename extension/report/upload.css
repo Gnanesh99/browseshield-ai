@@ -111,11 +111,103 @@ button:disabled {
   margin: 0 0 6px;
 }
 
-pre {
-  max-height: 480px;
-  overflow: auto;
-  font-size: 12px;
+/* The report. These styles are also used in the downloaded file. */
+
+main {
+  overflow-wrap: anywhere;
+}
+
+h3 {
+  margin: 24px 0 6px;
+  font-size: 16px;
+}
+
+h4 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.report {
+  margin-top: 24px;
+}
+
+.limitations h3 {
+  margin-top: 0;
+}
+
+.limitations,
+.check,
+.finding {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border: 1px solid #d0d7de;
+  border-left-width: 5px;
+  border-radius: 4px;
+  overflow: hidden;   /* stacked accents cannot cover the text around them */
+}
+
+.limitations,
+.check.attention,
+.finding.medium {
+  border-left-color: #d4a72c;
+}
+
+.finding.critical {
+  border-left-color: #82071e;
+}
+
+.finding.high {
+  border-left-color: #cf222e;
+}
+
+.check p,
+.limitations p {
+  margin: 0;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+
+dt {
+  color: #57606a;
+}
+
+dd {
+  margin: 0;
+}
+
+code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+}
+
+dd code,
+dd bdi {
   white-space: pre-wrap;
+}
+
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.count {
+  margin: 0;
+  padding: 4px 12px;
+  color: #1f2328;
+  background: #f6f8fa;
+  border: 1px solid #8c959f;
+  border-radius: 4px;
+}
+
+.count[aria-pressed="true"] {
+  color: #ffffff;
+  background: #0969da;
 }
 
 details {

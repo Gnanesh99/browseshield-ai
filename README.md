@@ -131,11 +131,14 @@ is different from the Windows one, so paste it again.
 
 1. Reload the extension at `chrome://extensions`. Its ID must be
    `ipmojdmegnfcjeockkbapkogkoefbjja`.
-2. Open this address and paste the token:
+2. Click the BrowseShield AI icon and then "Check your own project (Audit)", or open this
+   address. Paste the token:
 
 ```
 chrome-extension://ipmojdmegnfcjeockkbapkogkoefbjja/report/upload.html
 ```
+
+The report stays in that tab only. Use "Download report (HTML)" to keep it.
 
 The token is kept in the file `.browseshield/audit_token` in your user folder. To get a
 new one, delete that file and start the service again.
@@ -153,6 +156,15 @@ On WSL or Linux:
 ```bash
 .venv/bin/python -m pytest tests
 ```
+
+Extension tests, on any system (needs Node.js and Chrome; Chrome runs without a window and
+with its own empty profile):
+
+```powershell
+node --test
+```
+
+If Chrome is not found, set `BROWSESHIELD_CHROME` to the full path of `chrome.exe`.
 
 Expected against found on the sample apps (the numbers in `docs/results.md`):
 

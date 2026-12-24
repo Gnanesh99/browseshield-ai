@@ -4,8 +4,10 @@ Nothing is downloaded: the rules are local, metrics and the version check are of
 (`semgrep --validate` is not used: it contacts semgrep.dev.)
 """
 
+import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 from .findings import Finding, mask_secrets, secret_evidence, shorten, split_secret
@@ -50,8 +52,17 @@ def list_some(paths):
     return shown + ([f"{more} more not shown"] if more else [])
 
 
-def check(status, message, details=()):
-    return {"name": "Code (Semgrep)", "status": status, "message": message, "details": list(details)}
+def rule_set():
+    """Which rules were used. The fingerprint changes when any rule file changes."""
+    text = "".join(f"{path.name}\n{path.read_text(encoding='utf-8')}\n"   # line ends do not matter
+                   for path in sorted(RULES_FOLDER.glob("*.yaml"), key=lambda path: path.name))
+    return {"name": "BrowseShield local rules", "rules": len(re.findall(r"^\s*- id:", text, re.M)),
+            "fingerprint": hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]}
+
+
+def check(status, message, details=(), version=None):
+    return {"name": "Code (Semgrep)", "status": status, "message": message, "details": list(details),
+            "tool": "Semgrep", "tool_version": version}
 
 
 def scan_code(project, work):
@@ -74,9 +85,11 @@ def scan_code(project, work):
         results, errors, scanned = data["results"], data["errors"], data["paths"]["scanned"]
     except (ValueError, KeyError, TypeError):
         return [], check("could_not_run", f"The code scan did not finish (Semgrep exit code {result.code}).")
+    version = data.get("version")
     # An error without a file is about the scan itself, such as a rule that did not load.
     if result.status != "ok" or result.code != 0 or any(not e.get("path") for e in errors):
-        return [], check("could_not_run", f"The code scan did not finish (Semgrep exit code {result.code}).")
+        return [], check("could_not_run", f"The code scan did not finish (Semgrep exit code {result.code}).",
+                         version=version)
 
     def relative(path):
         return Path(os.path.relpath(work / path, project)).as_posix()
@@ -92,8 +105,11 @@ def scan_code(project, work):
     findings = build_findings(results, project, relative)
     if problems:
         return findings, check("incomplete", f"{len(problems)} files were not fully checked (too large, too slow, or "
-                               "not readable as code).", list_some(problems))
-    return findings, check("completed", f"{len(done - {'.semgrepignore'})} files checked.")
+                               "not readable as code).", list_some(problems), version)
+    checked = len(done - {".semgrepignore"})
+    if not checked:
+        return findings, check("nothing_to_check", "The ZIP has no files that can be checked.", version=version)
+    return findings, check("completed", f"{checked} files checked.", version=version)
 
 
 def build_findings(results, project, relative):

@@ -1,6 +1,6 @@
 // Upload page for BrowseShield Audit (PRD A1). Sends the chosen ZIP to the service on
-// this computer, only after the consent box is ticked, and shows the result.
-// File names in the result come from the ZIP, so everything is written with textContent.
+// this computer, only after the consent box is ticked, and shows the report.
+// The report stays in this variable only: it is not saved, and is gone when the tab closes.
 
 const SERVICE_URL = "http://127.0.0.1:8765/audit/upload";
 const MAX_ZIP_BYTES = 50 * 1024 * 1024;
@@ -13,6 +13,7 @@ const consentBox = byId("consent");
 const onlineBox = byId("online");
 const sendButton = byId("send");
 let sending = false;
+let report = null;
 
 function ready() {
   return !sending && consentBox.checked && zipInput.files.length === 1 && tokenInput.value.trim() !== "";
@@ -30,63 +31,30 @@ function updateButton() {
 function addItems(list, texts) {
   list.replaceChildren(...texts.map((text) => {
     const item = document.createElement("li");
-    item.textContent = text;
+    item.textContent = visibleText(text);
     return item;
   }));
 }
 
-function show(title, message, { details = [], rejected = false, skipped = [], skippedTotal = 0, raw = null } = {}) {
+function show(title, message, { details = [], rejected = false } = {}) {
   byId("result").className = rejected ? "result rejected" : "result";
   byId("result-title").textContent = title;
-  byId("result-message").textContent = message;
+  byId("result-message").textContent = visibleText(message);
   addItems(byId("result-details"), details);
-  byId("skipped").classList.toggle("hidden", skippedTotal === 0);
-  byId("skipped-title").textContent = skippedTotal > skipped.length
-    ? `Skipped files (first ${skipped.length} of ${skippedTotal})`
-    : `Skipped files (${skippedTotal})`;
-  addItems(byId("skipped-files"), skipped);
-  byId("raw").classList.toggle("hidden", raw === null);
-  byId("raw-json").textContent = raw === null ? "" : JSON.stringify(raw, null, 2);
 }
 
-function readableSize(bytes) {
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+function clearReport() {
+  report = null;
+  byId("report").classList.add("hidden");
+  byId("report-body").replaceChildren();
 }
 
-const STATUS_TEXT = {
-  completed: "done",
-  incomplete: "not complete",
-  could_not_run: "could not run",
-  not_requested: "not selected",
-  nothing_to_check: "nothing to check",
-};
-
-function checkLines(checks) {
-  return checks.flatMap((check) => [
-    `${check.name}: ${STATUS_TEXT[check.status] || check.status}. ${check.message}`,
-    ...check.details.map((detail) => `– ${detail}`),
-  ]);
-}
-
-function showAccepted(result) {
-  const folders = Object.entries(result.skipped_folders).map(([name, count]) => `${name} (entries: ${count})`);
-  const counts = Object.entries(result.severity_counts).map(([severity, count]) => `${severity} ${count}`);
-  show(`Findings: ${result.findings_total}`, result.message, {
-    details: [
-      `By severity: ${counts.join(", ")}`,
-      ...(result.not_shown.total ? [`Findings list: ${result.not_shown.message}`] : []),
-      ...checkLines(result.checks),
-      `ZIP size: ${readableSize(result.zip_bytes)}, ${result.entries_total} entries`,
-      `Unpacked for checking: ${result.files_extracted} files, ${readableSize(result.bytes_extracted)}`,
-      `Skipped folders, not checked: ${folders.length ? folders.join(", ") : "none"}`,
-      `Skipped files of other types, not checked: ${result.skipped_files_total}`,
-      "The temporary copy has been deleted.",
-    ],
-    skipped: result.skipped_files,
-    skippedTotal: result.skipped_files_total,
-    raw: { findings: result.findings, not_shown: result.not_shown },
-  });
+function showAccepted(result, projectName) {
+  const built = buildReport(result, projectName);
+  byId("report-body").replaceChildren(...reportNodes(document, built, { interactive: true }));
+  report = built;
+  byId("report").classList.remove("hidden");
+  show("Check finished", "The report is below. The temporary copy of your project has been deleted.");
 }
 
 function showProblem(result) {
@@ -104,6 +72,7 @@ function showProblem(result) {
 
 async function send() {
   const file = zipInput.files[0];
+  clearReport();
   if (file.size > MAX_ZIP_BYTES) {
     show("ZIP too large", `This ZIP is larger than the 50 MB limit. It was not uploaded.`,
       { rejected: true });
@@ -134,13 +103,14 @@ async function send() {
   let result;
   try {
     result = await response.json();
+    if (response.ok) showAccepted(result, file.name);
   } catch {
+    clearReport();
     show("Check failed", "The service sent an answer this page cannot read.", { rejected: true });
     return;
   }
   if (response.status !== 401) localStorage.setItem(TOKEN_KEY, token);
-  if (response.ok) showAccepted(result);
-  else showProblem(result);
+  if (!response.ok) showProblem(result);
 }
 
 byId("upload-form").addEventListener("submit", async (event) => {
@@ -160,6 +130,14 @@ byId("upload-form").addEventListener("submit", async (event) => {
 zipInput.addEventListener("change", () => {
   clearConsent();
   updateButton();
+});
+byId("download").addEventListener("click", async () => {
+  byId("download-problem").textContent = "";
+  try {
+    await downloadReport(report);
+  } catch {
+    byId("download-problem").textContent = "The report could not be saved. Try again.";
+  }
 });
 consentBox.addEventListener("change", updateButton);
 tokenInput.addEventListener("input", updateButton);

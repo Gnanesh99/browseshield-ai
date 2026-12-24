@@ -7,6 +7,7 @@ never logged: it can quote the project.
 """
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -50,6 +51,13 @@ def delete_folder(folder):
 def find_tool(name):
     """Full path of a tool: first next to our Python (the .venv), then on PATH."""
     return (shutil.which(name, path=str(Path(sys.executable).parent)) or shutil.which(name))
+
+
+def tool_version(tool, work):
+    """The version that `tool --version` prints, or None. Offline."""
+    result = run_tool([tool, "--version"], work, 20)
+    match = re.search(r"\d+(?:\.\d+)+\S*", result.output[:200])
+    return match.group() if result.status == "ok" and result.code == 0 and match else None
 
 
 def clean_environment(home, temp, online=False):

@@ -2,6 +2,114 @@
 
 Only measured numbers are written here. Each section says when and how they were measured.
 
+## Phase 8: security report (measured 2026-12-24)
+
+| Check | Result |
+|---|---|
+| All Python tests on Linux | 197 passed, 3 skipped (1 needs internet, 2 are for Windows only) |
+| The online test, run separately against the real registries | 1 passed |
+| Extension tests (`node --test tests/*.test.js`), after the service worker fix | 144 passed, 0 failed, 1 skipped (needs local-only data) |
+
+### Bug: the service worker did not start (found by the user, fixed)
+
+**What the user saw** in Chrome on Windows with the first Phase 8 version: "Service worker
+registration failed. Status code: 15" and "Failed to execute 'importScripts' on
+'WorkerGlobalScope': This document requires 'TrustedScriptURL' assignment."
+
+**Cause:** a mistake in our manifest, not a Windows problem. The policy had
+`require-trusted-types-for 'script'; trusted-types 'none'`. It also applies to the service
+worker, where it forbids the plain file names in `importScripts(...)`. The worker stopped at
+its first line. **Effect: Protect showed no warning banner on any page.** The popup still
+worked, because it calculates the risk level itself. The same failure was reproduced on
+Linux in Chromium 159.0.8154.112.
+
+**Why our check missed it:** it listened for errors on the pages only, not in the service
+worker, and it never opened the warning demo page. The browser also lists a worker whose
+script has crashed, so seeing it in the list proved nothing.
+
+**Fix:** only those two directives were removed. The rest of the policy is unchanged.
+
+| Measured in Chromium 159.0.8154.112 on Linux | Before the fix | After the fix |
+|---|---|---|
+| Service worker | not running, no function loaded | running, all files loaded, listening |
+| `tests/warning_demo.html` | no banner | High Risk banner, with PayPal in the reasons |
+| Tests for the worker and the banner (`tests/service_worker.test.js`) | 2 of 2 fail | 2 of 2 pass |
+| `innerHTML` on the popup and the Audit page, with the line described below (third test) | not part of this test yet | refused on both |
+
+The new test starts the real extension in an installed Chrome or Chromium. It asks the
+worker for its state and functions, and needs the banner to appear. Without a browser it
+fails instead of being skipped.
+
+**Trusted Types are back, on the pages only.** The two directives are now one line in the
+popup and in the Audit page instead of the manifest, so they do not reach the service worker.
+(With the manifest fix alone, both pages accepted `innerHTML`, although scripts in it did not
+run.) A test fails if any HTML page of the extension lacks the line or has it too late.
+
+### Which protection applies where
+
+| Protection | Popup | Audit page (upload and report) | Service worker | Downloaded report file | Banner on websites |
+|---|---|---|---|---|---|
+| Where it is set | manifest and a line in the page | manifest and a line in the page | manifest | a line in the file | not set by us: the banner is inside the website's page |
+| Scripts | only our own files | only our own files | only our own files | none | our content script only adds plain text |
+| Connections | our own files and `127.0.0.1:8765` | our own files and `127.0.0.1:8765` | our own files and `127.0.0.1:8765` | none | our content script makes none |
+| Styles | only our own files | only our own files | does not apply | only inside the file | our own, in a closed shadow root |
+| Images, frames, plugins, form sending | blocked | blocked | does not apply | blocked | does not apply |
+| Being shown in a frame of another page | blocked | blocked | does not apply | not blocked | does not apply |
+| Trusted Types: Chrome refuses `innerHTML` | **yes** | **yes** | **no** (it has no page to write to; it loads four fixed files) | no (it has no scripts) | no |
+| Test that our code has no `innerHTML` | yes | yes | yes | yes (the code that makes it) | yes |
+| Hidden characters shown as codes | no | yes | does not apply | yes | no |
+
+The policy lets the popup and the service worker connect to the Audit service, because Chrome
+has one policy for all of them. Their code does not do so: Protect makes no network calls.
+
+**Not measured yet:** the fix and the new test in Chrome on Windows.
+
+### Pages with the content security policy on
+
+The report tests use a small stand-in for the page, so the pages were also run in a real
+browser. It was repeated after each change of the policy. These are the results of the final version.
+
+Chromium 159.0.8154.112 on the Linux VM, with the real extension and the real service. The
+script of this check is not part of the project.
+
+| Part | Result |
+|---|---|
+| Popup page | works: risk level, model score and page rules shown; the Audit link opens the upload page |
+| Upload page | works: a normal scan, an online scan, and two refused ZIPs |
+| Report | works: 41 findings of the two sample apps and two hostile files, in the right order; each severity filter showed as many findings as its count |
+| Download | works: one HTML file with the same 41 findings, and the same finding text as the page |
+| Policy errors on our pages and in the downloaded file | 0 |
+| `innerHTML` tried on the upload page | refused by Trusted Types |
+| Requests to another local port and to a website | blocked by the policy |
+| A script added to the downloaded file | blocked by the file's own policy |
+| Extension storage after the scans | only the service token |
+| After reloading the tab | the report is gone |
+
+**One problem was found and fixed:** the first version of the download code built a style
+element in the page, and the policy blocked it with an error message. The file itself was
+correct. The code no longer does this, and the check was repeated.
+
+**Hostile text:** HTML tags in a ZIP name, a file name, a finding name and a code line, and a
+text-reversing character in a ZIP name. All were shown as plain text on the page and in the
+file, no script ran, and the reversing character was shown as `[U+202E]`. The service
+refuses `<` and `>` in file names, so for that case the test put the names into the
+service's answer. A failed code scan was also put into the answer: the headline was "No
+result: nothing could be checked".
+
+**Not measured:** the popup was opened as a page in a tab, with the test telling it which
+tab to look at, because the test could not open it from the toolbar icon. The report has
+not been checked on Windows yet.
+
+### Limitations of the report
+
+1. It shows at most 500 findings, and 50 per rule. The counts include the ones not shown.
+2. The downloaded file holds file names and code lines. Secrets are masked by patterns, so
+   one in an unusual form could still show. Look at the file before sharing it.
+3. Some normal characters are also shown as codes, for example the joiners in some emoji
+   and scripts, because they are invisible.
+4. The versions of Semgrep and pip-audit are what the tools report. If a check does not
+   finish, the report says that the version is not known.
+
 ## Phase 7: scanners and findings (measured 2026-12-24)
 
 Measured on the Linux cloud VM (4 cores) with Python 3.13.18, semgrep 1.190.0, pip-audit

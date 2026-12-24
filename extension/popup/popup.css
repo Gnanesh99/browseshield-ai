@@ -113,6 +113,15 @@ summary {
   font-weight: 600;
 }
 
+.audit {
+  margin: 12px 0 0;
+  font-weight: 600;
+}
+
+.audit a {
+  color: #0969da;
+}
+
 .hidden {
   display: none;
 }
