@@ -111,6 +111,13 @@ button:disabled {
   margin: 0 0 6px;
 }
 
+pre {
+  max-height: 480px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
 details {
   margin-top: 8px;
 }

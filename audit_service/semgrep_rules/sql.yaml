@@ -1,0 +1,50 @@
+# Taint rules: they follow a built string to a query call inside one function.
+rules:
+  - id: sql-js-string-build
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: SQL built from strings
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $L + $R
+              - pattern: '`...${$V}...`'
+              - pattern: $L.concat(...)
+          - pattern: $S
+          - pattern-not: '"..."'
+          - metavariable-regex:
+              metavariable: $S
+              regex: '(?is)^[\s("''`]*(?:select|insert|update|delete|replace|create|drop|alter|with|merge)\s'
+    pattern-sinks:
+      - patterns:
+          - pattern: $DB.$CALL($Q, ...)
+          - focus-metavariable: $Q
+          - metavariable-regex:
+              metavariable: $CALL
+              regex: '^(?:query|execute|exec|raw|run|all|get|each|prepare|unsafe|\$queryRawUnsafe|\$executeRawUnsafe)$'
+
+  - id: sql-py-string-build
+    languages: [python]
+    severity: ERROR
+    message: SQL built from strings
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $L + $R
+              - pattern: $L % $R
+              - pattern: f"...{$V}..."
+              - pattern: $L.format(...)
+          - pattern: $S
+          - pattern-not: '"..."'
+          - metavariable-regex:
+              metavariable: $S
+              regex: '(?is)^[\s(]*[rbf]{0,2}["'']+\s*(?:select|insert|update|delete|replace|create|drop|alter|with|merge)\s'
+    pattern-sinks:
+      - patterns:
+          - pattern: $DB.$CALL($Q, ...)
+          - focus-metavariable: $Q
+          - metavariable-regex:
+              metavariable: $CALL
+              regex: '^(?:execute|executemany|executescript|raw|text|read_sql|read_sql_query)$'

@@ -1,0 +1,143 @@
+"""Checks Python packages with pip-audit (PRD A5). Online, so only with consent.
+
+`pip-audit -r file` normally works like `pip install`, which can run code from packages.
+We always use --no-deps --disable-pip, which only looks up names and versions. Those
+options need exact versions, and pip-audit follows `-r <address>` lines without a clear
+warning, so it gets a file we write ourselves: only "name==version" lines.
+"""
+
+import json
+import re
+
+from .findings import Finding, shorten
+from .rule_texts import RULES
+from .run_tool import find_tool, run_tool
+
+SECONDS = 60
+MAX_ROUNDS = 5
+MAX_LISTED = 50
+SEVERITY_NOTE = "severity not provided by pip-audit; check the advisory"
+OTHER_FILES = ("pyproject.toml", "pipfile", "pipfile.lock", "poetry.lock", "uv.lock", "setup.py", "setup.cfg")
+
+_PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*={2,3}\s*([^\s;,]+)\s*(?:;.*)?$")
+_VERSION = re.compile(r"v?(?:\d+!)?\d+(?:\.\d+)*(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?(?:\+[a-z0-9.]+)?", re.I)
+_NAME_ONLY = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(?:[<>=!~;].*)?$")
+
+
+def check(status, message, details=()):
+    return {"name": "Python packages (pip-audit)", "status": status, "message": message, "details": list(details)}
+
+
+def normalize(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def is_requirements_file(path):
+    name = path.name.lower()
+    return name.endswith(".txt") and (name.startswith("requirements") or path.parent.name.lower() == "requirements")
+
+
+def read_requirements(text):
+    """Return ([(line, name, version)], [(line, reason)]). Reasons never quote the line:
+    addresses and options in it can hold passwords."""
+    pins, skipped = [], []
+    lines = iter(enumerate(text.splitlines(), 1))
+    for number, line in lines:
+        while line.endswith("\\"):
+            line = line[:-1] + " " + next(lines, (0, ""))[1]
+        line = re.sub(r"(^|\s)#.*", "", line)
+        line = re.sub(r"\s--hash[= ]\S+", "", line).strip()
+        if not line:
+            continue
+        pin = _PIN.match(line)
+        if pin and _VERSION.fullmatch(pin[2]):
+            pins.append((number, pin[1], pin[2]))
+        elif line.startswith("-"):
+            if re.match(r"-(?:r|c|e)\b|--(?:requirement|constraint|editable)\b", line):
+                skipped.append((number, "refers to another file, folder or address"))
+        elif name := _NAME_ONLY.match(line):
+            skipped.append((number, f"{name[1]} has no exact version (==)"))
+        else:
+            skipped.append((number, "is an address or not a plain package"))
+    return pins, skipped
+
+
+def audit(tool, pins, work):
+    """Look up {(name, version)}. Returns {(name, version): (ids, fixes)}, None for unknown
+    packages, or an error text."""
+    # pip-audit stops if one name has two versions, so each round holds a name once.
+    rounds = []
+    for name, version in sorted(pins):
+        target = next((one for one in rounds if name not in one), None)
+        if target is None:
+            rounds.append(target := {})
+        target[name] = version
+    answers = {pin: None for pin in pins}
+    if len(rounds) > MAX_ROUNDS:
+        return "the files ask for too many different versions of one package"
+    for index, one in enumerate(rounds):
+        path = work / f"pins-{index}.txt"
+        path.write_text("".join(f"{name}=={version}\n" for name, version in one.items()), encoding="utf-8")
+        result = run_tool([tool, "-r", str(path), "--no-deps", "--disable-pip", "--format", "json",
+                           "--vulnerability-service", "pypi", "--desc", "off", "--progress-spinner", "off",
+                           "--cache-dir", str(work / "cache")], work, SECONDS, online=True)
+        if result.status == "timeout":
+            return "pip-audit took too long. PyPI may not be reachable"
+        try:
+            for item in json.loads(result.output)["dependencies"]:
+                name = normalize(item["name"])
+                if "vulns" in item and name in one:
+                    vulns = item["vulns"]
+                    answers[(name, one[name])] = (sorted({vuln["id"] for vuln in vulns}),
+                                                  sorted({fix for vuln in vulns for fix in vuln["fix_versions"]}))
+        except (ValueError, KeyError, TypeError):
+            return "pip-audit gave no result. PyPI may not be reachable"
+    return answers
+
+
+def scan_pip(project, work):
+    """Return (findings, check)."""
+    files = [path for path in sorted(project.rglob("*")) if path.is_file()]
+    requirements = [path for path in files if is_requirements_file(path)]
+    if not requirements:
+        other = sorted({path.relative_to(project).as_posix() for path in files if path.name.lower() in OTHER_FILES})
+        if other:
+            return [], check("could_not_run", "Cannot audit: only requirements files with exact versions (==) are "
+                             "supported.", [f"{name}: cannot audit" for name in other[:MAX_LISTED]])
+        return [], check("nothing_to_check", "No requirements.txt found.")
+    tool = find_tool("pip-audit")
+    if not tool:
+        return [], check("could_not_run", "Cannot audit: pip-audit is not installed.")
+
+    found, details = [], []
+    for path in requirements:
+        name = path.relative_to(project).as_posix()
+        pins, skipped = read_requirements(path.read_text(encoding="utf-8-sig", errors="replace"))
+        found += [(name, line, normalize(package), version) for line, package, version in pins]
+        details += [f"{name} line {line}: cannot audit, {reason}" for line, reason in skipped]
+    if not found:
+        return [], check("could_not_run", "Cannot audit: no package has an exact version (==).", limit(details))
+
+    answers = audit(tool, {(package, version) for _, _, package, version in found}, work)
+    if isinstance(answers, str):
+        return [], check("could_not_run", f"Cannot audit: {answers}.", limit(details))
+
+    rule_id = "pip-vulnerable-dependency"
+    text = RULES[rule_id]
+    findings = []
+    for file, line, package, version in found:
+        answer = answers[(package, version)]
+        if answer is None:
+            details.append(f"{file} line {line}: cannot audit, {package} {version} is not on PyPI")
+        elif answer[0]:
+            ids, fixes = answer
+            evidence = f"{package} {version}: {', '.join(ids)}" + (f" (fixed in {', '.join(fixes)})" if fixes else "")
+            findings.append(Finding(rule_id, text.name, text.category, text.severity, text.confidence, file, line,
+                                    shorten(evidence), text.impact, text.fix, [SEVERITY_NOTE]))
+    message = f"{len(answers)} packages looked up. Packages that these need, but that are not listed, are not checked."
+    return findings, check("incomplete" if details else "completed", message, limit(details))
+
+
+def limit(details):
+    more = len(details) - MAX_LISTED
+    return details[:MAX_LISTED] + ([f"{more} more not shown"] if more > 0 else [])

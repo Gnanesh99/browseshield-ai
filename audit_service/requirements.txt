@@ -1,5 +1,7 @@
-# Phase 6 (Audit service). Python 3.11 or newer.
+# Audit service. Python 3.11 or newer.
 fastapi==0.168.4
 uvicorn==0.58.0
+semgrep==1.190.0
+pip-audit==2.10.1
 # Tests only
 pytest==9.1.1

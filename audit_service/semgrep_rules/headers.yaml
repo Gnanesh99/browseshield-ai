@@ -1,0 +1,32 @@
+rules:
+  # Looks for something missing, in one file only.
+  - id: headers-express-none
+    languages: [javascript, typescript]
+    severity: INFO
+    message: No security headers in this file
+    patterns:
+      - pattern: $APP = express()
+      - pattern-not-inside: |
+          $APP = express();
+          ...
+          $APP.use(helmet(...));
+      - pattern-not-inside:
+          patterns:
+            - pattern: |
+                $APP = express();
+                ...
+                $APP.use($HANDLER);
+            - metavariable-regex:
+                metavariable: $HANDLER
+                regex: '(?is).*(?:content-security-policy|x-frame-options|x-content-type-options|strict-transport-security)'
+
+  - id: headers-django-off
+    languages: [python]
+    severity: WARNING
+    message: Django protection turned off
+    pattern-either:
+      - pattern: SESSION_COOKIE_SECURE = False
+      - pattern: CSRF_COOKIE_SECURE = False
+      - pattern: SESSION_COOKIE_HTTPONLY = False
+      - pattern: SECURE_CONTENT_TYPE_NOSNIFF = False
+      - pattern: SECURE_SSL_REDIRECT = False

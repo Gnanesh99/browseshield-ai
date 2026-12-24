@@ -10,11 +10,17 @@ const byId = (id) => document.getElementById(id);
 const tokenInput = byId("token");
 const zipInput = byId("zip");
 const consentBox = byId("consent");
+const onlineBox = byId("online");
 const sendButton = byId("send");
 let sending = false;
 
 function ready() {
   return !sending && consentBox.checked && zipInput.files.length === 1 && tokenInput.value.trim() !== "";
+}
+
+function clearConsent() {
+  consentBox.checked = false;
+  onlineBox.checked = false;
 }
 
 function updateButton() {
@@ -29,7 +35,7 @@ function addItems(list, texts) {
   }));
 }
 
-function show(title, message, { details = [], rejected = false, skipped = [], skippedTotal = 0 } = {}) {
+function show(title, message, { details = [], rejected = false, skipped = [], skippedTotal = 0, raw = null } = {}) {
   byId("result").className = rejected ? "result rejected" : "result";
   byId("result-title").textContent = title;
   byId("result-message").textContent = message;
@@ -39,6 +45,8 @@ function show(title, message, { details = [], rejected = false, skipped = [], sk
     ? `Skipped files (first ${skipped.length} of ${skippedTotal})`
     : `Skipped files (${skippedTotal})`;
   addItems(byId("skipped-files"), skipped);
+  byId("raw").classList.toggle("hidden", raw === null);
+  byId("raw-json").textContent = raw === null ? "" : JSON.stringify(raw, null, 2);
 }
 
 function readableSize(bytes) {
@@ -46,10 +54,29 @@ function readableSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+const STATUS_TEXT = {
+  completed: "done",
+  incomplete: "not complete",
+  could_not_run: "could not run",
+  not_requested: "not selected",
+  nothing_to_check: "nothing to check",
+};
+
+function checkLines(checks) {
+  return checks.flatMap((check) => [
+    `${check.name}: ${STATUS_TEXT[check.status] || check.status}. ${check.message}`,
+    ...check.details.map((detail) => `– ${detail}`),
+  ]);
+}
+
 function showAccepted(result) {
   const folders = Object.entries(result.skipped_folders).map(([name, count]) => `${name} (entries: ${count})`);
-  show("ZIP accepted", result.message, {
+  const counts = Object.entries(result.severity_counts).map(([severity, count]) => `${severity} ${count}`);
+  show(`Findings: ${result.findings_total}`, result.message, {
     details: [
+      `By severity: ${counts.join(", ")}`,
+      ...(result.not_shown.total ? [`Findings list: ${result.not_shown.message}`] : []),
+      ...checkLines(result.checks),
       `ZIP size: ${readableSize(result.zip_bytes)}, ${result.entries_total} entries`,
       `Unpacked for checking: ${result.files_extracted} files, ${readableSize(result.bytes_extracted)}`,
       `Skipped folders, not checked: ${folders.length ? folders.join(", ") : "none"}`,
@@ -58,6 +85,7 @@ function showAccepted(result) {
     ],
     skipped: result.skipped_files,
     skippedTotal: result.skipped_files_total,
+    raw: { findings: result.findings, not_shown: result.not_shown },
   });
 }
 
@@ -87,13 +115,15 @@ async function send() {
       { rejected: true });
     return;
   }
-  show("Checking…", "Uploading the ZIP to the service on this computer.");
+  show("Checking…", "The service on this computer is checking the project. This can take a few minutes.");
 
+  const headers = { "Content-Type": "application/zip", "X-BrowseShield-Token": token };
+  if (onlineBox.checked) headers["X-BrowseShield-Online"] = "yes";
   let response;
   try {
     response = await fetch(SERVICE_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/zip", "X-BrowseShield-Token": token },
+      headers,
       body: file,
     });
   } catch {
@@ -122,13 +152,13 @@ byId("upload-form").addEventListener("submit", async (event) => {
     await send();
   } finally {
     sending = false;
-    consentBox.checked = false;   // consent is given for one upload at a time
+    clearConsent();   // consent is given for one upload at a time
     updateButton();
   }
 });
 
 zipInput.addEventListener("change", () => {
-  consentBox.checked = false;
+  clearConsent();
   updateButton();
 });
 consentBox.addEventListener("change", updateButton);

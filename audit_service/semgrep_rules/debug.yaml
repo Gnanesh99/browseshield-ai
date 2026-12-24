@@ -1,0 +1,25 @@
+rules:
+  - id: debug-python-app
+    languages: [python]
+    severity: ERROR
+    message: Debug mode on
+    pattern-either:
+      - pattern: $A.run(..., debug=True, ...)
+      - pattern: $A.debug = True
+      - pattern: $A.config["DEBUG"] = True
+      - pattern: Flask(..., debug=True, ...)
+      - pattern: FastAPI(..., debug=True, ...)
+
+  - id: debug-django-setting
+    languages: [python]
+    severity: WARNING
+    message: Django DEBUG on
+    pattern: DEBUG = True
+
+  - id: debug-env-flag
+    languages: [regex]
+    severity: WARNING
+    message: Debug flag on in an environment file
+    paths:
+      include: ["*.env", ".env.*"]
+    pattern-regex: '(?im)^[ \t]*(?:export[ \t]+)?(?:FLASK_DEBUG|DJANGO_DEBUG|DEBUG)[ \t]*=[ \t]*["'']?(?:1|true|on|yes)["'']?[ \t\r]*$'

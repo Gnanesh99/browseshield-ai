@@ -1,0 +1,57 @@
+rules:
+  - id: cors-js-any-origin
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: CORS open to every website
+    pattern-either:
+      - pattern: cors()
+      - pattern: 'cors({..., origin: "*", ...})'
+      - pattern: $R.setHeader("Access-Control-Allow-Origin", "*")
+      - pattern: $R.header("Access-Control-Allow-Origin", "*")
+      - pattern: $R.set("Access-Control-Allow-Origin", "*")
+      - pattern: '{"Access-Control-Allow-Origin": "*"}'
+
+  - id: cors-js-reflected-origin
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: CORS returns any origin it gets
+    pattern-either:
+      - pattern: 'cors({..., origin: true, ...})'
+      - patterns:
+          - pattern-either:
+              - pattern: $R.setHeader("Access-Control-Allow-Origin", $V)
+              - pattern: $R.header("Access-Control-Allow-Origin", $V)
+              - pattern: $R.set("Access-Control-Allow-Origin", $V)
+          - metavariable-pattern:
+              metavariable: $V
+              pattern-either:
+                - pattern: $REQ.headers.origin
+                - pattern: $REQ.get("origin")
+                - pattern: $REQ.get("Origin")
+                - pattern: $REQ.header("origin")
+                - pattern: $REQ.header("Origin")
+
+  - id: cors-py-any-origin
+    languages: [python]
+    severity: WARNING
+    message: CORS open to every website
+    pattern-either:
+      - patterns:
+          - pattern: CORS(...)
+          - pattern-not: CORS(..., origins=$O, ...)
+          - pattern-not: CORS(..., resources=$O, ...)
+      - pattern: CORS(..., origins="*", ...)
+      - pattern: CORS(..., origins=["*"], ...)
+      - pattern: $A.add_middleware(CORSMiddleware, ..., allow_origins=["*"], ...)
+      - pattern: CORS_ALLOW_ALL_ORIGINS = True
+      - pattern: CORS_ORIGIN_ALLOW_ALL = True
+      - pattern: $R.headers["Access-Control-Allow-Origin"] = "*"
+
+  - id: cors-py-any-origin-credentials
+    languages: [python]
+    severity: ERROR
+    message: CORS open to every website, with cookies
+    pattern-either:
+      - pattern: CORS(..., origins="*", ..., supports_credentials=True, ...)
+      - pattern: CORS(..., origins=["*"], ..., supports_credentials=True, ...)
+      - pattern: $A.add_middleware(CORSMiddleware, ..., allow_origins=["*"], ..., allow_credentials=True, ...)

@@ -1,0 +1,74 @@
+# These look for something missing: a route that changes data, or has "admin" in its path,
+# with no login check in the route itself. A check in another file is not seen.
+rules:
+  - id: auth-express-route
+    languages: [javascript, typescript]
+    severity: INFO
+    message: Route without a visible login check
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: $APP.$METHOD($PATH, $HANDLER)
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: '^(?:post|put|patch|delete)$'
+          - patterns:
+              - pattern: $APP.get($PATH, $HANDLER)
+              - metavariable-regex:
+                  metavariable: $PATH
+                  regex: '(?i).*\badmin'
+      - metavariable-regex:
+          metavariable: $APP
+          regex: '(?i)^(?:app|api|server|\w*router|routes?)$'
+      - metavariable-regex:
+          metavariable: $PATH
+          regex: '(?i)^["''`]?/(?!.*(?:log-?in|log-?out|sign-?in|sign-?up|register|forgot|reset|webhook|contact|subscribe))'
+      - metavariable-regex:
+          metavariable: $HANDLER
+          regex: '(?is)^(?!.*(?:\.user\b|session|auth|permission|verify|token|is_?admin))'
+      - pattern-not-inside:
+          patterns:
+            - pattern: |
+                $ROUTER.use($CHECK);
+                ...
+            - metavariable-regex:
+                metavariable: $CHECK
+                regex: '(?is).*(?:require_?(?:log-?in|user|auth|admin)|auth|passport|jwt|protect|is_?admin)'
+
+  - id: auth-python-route
+    languages: [python]
+    severity: INFO
+    message: Route without a visible login check
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: |
+                  @$APP.$METHOD($PATH, ...)
+                  def $F(...):
+                    ...
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: '^(?:post|put|patch|delete)$'
+          - patterns:
+              - pattern: |
+                  @$APP.route($PATH, ..., methods=[..., "$VERB", ...], ...)
+                  def $F(...):
+                    ...
+              - metavariable-regex:
+                  metavariable: $VERB
+                  regex: '(?i)^(?:post|put|patch|delete)$'
+          - patterns:
+              - pattern: |
+                  @$APP.$METHOD($PATH, ...)
+                  def $F(...):
+                    ...
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: '^(?:route|get)$'
+              - metavariable-regex:
+                  metavariable: $PATH
+                  regex: '(?i).*\badmin'
+      - metavariable-regex:
+          metavariable: $PATH
+          regex: '(?i)^["'']?/(?!.*(?:log-?in|log-?out|sign-?in|sign-?up|register|forgot|reset|webhook|contact|subscribe))'
+      - pattern-not-regex: '(?i)(?:login_required|current_user|permission|session|auth|verify|token|is_?admin|Depends\(|Security\()'
