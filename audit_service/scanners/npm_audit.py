@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from .findings import Finding, shorten
 from .rule_texts import RULES
 from .run_tool import find_tool, run_tool
+from .text_files import CANNOT_DECODE, CannotDecode, read_text
 
 REGISTRY = "https://registry.npmjs.org/"
 SECONDS = 60
@@ -39,7 +40,7 @@ def npm_command():
 
 
 def read_json(path):
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    data = json.loads(read_text(path))
     if not isinstance(data, dict):
         raise ValueError
     return data
@@ -117,8 +118,8 @@ def line_of(text, *needles):
 def build_findings(answer, packages, package_json, lock_path, project):
     rule_id = "npm-vulnerable-dependency"
     text = RULES[rule_id]
-    direct = package_json.read_text(encoding="utf-8-sig")
-    locked = lock_path.read_text(encoding="utf-8-sig")
+    direct = read_text(package_json)
+    locked = read_text(lock_path)
     findings = []
     for name, item in answer["vulnerabilities"].items():
         advisories = [via for via in item.get("via", []) if isinstance(via, dict)]
@@ -166,11 +167,17 @@ def scan_npm(project, work):
         if audited == MAX_LOCKFILES:
             details.append(f"{name}: cannot audit, only {MAX_LOCKFILES} lockfiles are checked per project")
             continue
+        reading = lock_path
         try:
             packages, skipped = clean_lock(everything := installed_packages(read_json(lock_path)))
+            reading = package_json
             read_json(package_json)
+        except CannotDecode:
+            details.append(f"{reading.relative_to(project).as_posix()}: cannot audit, {CANNOT_DECODE}")
+            continue
         except (ValueError, AttributeError, TypeError, RecursionError):
-            details.append(f"{name}: cannot audit, the file or its lockfile is not readable")
+            details.append(f"{reading.relative_to(project).as_posix()}: cannot audit, it is not valid JSON of the "
+                           "expected form")
             continue
         covered |= {folder.joinpath(*PurePosixPath(path).parts) for path in everything if "node_modules" not in path}
         audited += 1

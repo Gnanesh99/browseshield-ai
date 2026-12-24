@@ -311,10 +311,10 @@ def test_npm_never_sees_project_settings(scan, fake_npm):
     ({"package.json": "{}"}, "could_not_run", "there is no package-lock.json"),
     ({"package.json": "{}", "yarn.lock": ""}, "could_not_run", "yarn.lock is not supported"),
     ({"package.json": "{}", "pnpm-lock.yaml": ""}, "could_not_run", "pnpm-lock.yaml is not supported"),
-    ({"package.json": "{}", "package-lock.json": "{oops"}, "could_not_run", "not readable"),
+    ({"package.json": "{}", "package-lock.json": "{oops"}, "could_not_run", "not valid JSON"),
     ({"package.json": "{}", "package-lock.json": '{"packages": {"node_modules/a": 1}, "dependencies": 3}'},
      "completed", "1 lockfiles"),
-    ({"package.json": "{}", "package-lock.json": '{"dependencies": {"a": 3}}'}, "could_not_run", "not readable"),
+    ({"package.json": "{}", "package-lock.json": '{"dependencies": {"a": 3}}'}, "could_not_run", "not valid JSON"),
 ])
 def test_npm_cannot_audit(scan, fake_npm, files, status, text):
     findings, check = scan(files, npm_audit.scan_npm)
@@ -389,6 +389,131 @@ def test_pip_failure_is_not_a_clean_result(scan, monkeypatch, fake_pip, result):
     monkeypatch.setattr(pip_audit_scan, "run_tool", lambda *a, **k: result)
     findings, check = scan({"requirements.txt": "flask==0.12\n"}, pip_audit_scan.scan_pip)
     assert (findings, check["status"]) == ([], "could_not_run")
+
+
+@pytest.mark.parametrize("line, reason", [
+    ("https://example.com/p.zip", "address"), ("git+https://example.com/p.git", "address"),
+    ("pkg @ https://example.com/p.whl", "address"), ("pkg[a] @ file:///tmp/p.whl", "address"),
+    ("./libs/pkg", "address"), ("..\\libs\\pkg", "address"), ("C:\\libs\\pkg", "address"), (".", "address"),
+    ("libs/pkg-1.0.whl", "address"), ("pkg-1.0.tar.gz", "address"),
+    ("flask", "flask has no exact"), ("flask>=2", "flask has no exact"), ("flask==2.*", "flask has no exact"),
+    ("flask 2.0", "is not in the form"), ("<html>", "is not in the form"), ("=1.0", "is not in the form"),
+    ("fl\ufffdsk==1.0", "cannot be decoded"),
+])
+def test_reason_of_a_skipped_line_is_accurate(line, reason):
+    pins, [(number, text)] = pip_audit_scan.read_requirements(line)
+    assert (pins, number) == ([], 1)
+    assert reason in text
+    assert ("address" in text) == (reason == "address")
+
+
+def test_long_gaps_are_not_slow():
+    start = time.monotonic()
+    pip_audit_scan.read_requirements("a" + " " * 200_000 + "!")
+    assert time.monotonic() - start < 5
+
+
+# --- Encodings ---------------------------------------------------------------------
+# Found with a real project: PowerShell's `pip freeze > requirements.txt` writes UTF-16.
+
+def windows_lines(text):
+    return text.replace("\n", "\r\n")
+
+
+ENCODINGS = {
+    "utf-8": lambda text: text.encode(),
+    "utf-8-bom": lambda text: b"\xef\xbb\xbf" + text.encode(),
+    "utf-16-le-bom": lambda text: b"\xff\xfe" + text.encode("utf-16-le"),
+    "utf-16-be-bom": lambda text: b"\xfe\xff" + text.encode("utf-16-be"),
+    "windows-lines": lambda text: windows_lines(text).encode(),
+    "powershell": lambda text: b"\xff\xfe" + windows_lines(text).encode("utf-16-le"),
+    "windows-1252": lambda text: text.encode("cp1252"),   # no BOM, and the accent is not valid UTF-8
+}
+UNREADABLE = {
+    "utf-16-without-bom": lambda text: text.encode("utf-16-le"),
+    "utf-16-cut-off": lambda text: b"\xff\xfe" + text.encode("utf-16-le")[:-1],
+    "utf-32": lambda text: b"\xff\xfe\0\0" + text.encode("utf-32-le"),
+    "binary": lambda text: b"\0\1\2" + text.encode(),
+}
+readable = pytest.mark.parametrize("encode", ENCODINGS.values(), ids=ENCODINGS.keys())
+unreadable = pytest.mark.parametrize("encode", UNREADABLE.values(), ids=UNREADABLE.keys())
+PINS = "bidict==0.23.1\nFlask==2.3.3\n# caf\xe9\nJinja2==3.1.2\n"
+
+
+@readable
+def test_requirements_in_any_encoding(scan, fake_pip, encode):
+    findings, check = scan({"requirements.txt": encode(PINS)}, pip_audit_scan.scan_pip)
+    assert [pins for _, pins, _ in fake_pip] == ["bidict==0.23.1\nflask==2.3.3\njinja2==3.1.2\n"]
+    assert [(f.line, f.evidence.split(":")[0]) for f in findings] == [
+        (1, "bidict 0.23.1"), (2, "flask 2.3.3"), (4, "jinja2 3.1.2")]
+    assert (check["status"], check["details"]) == ("completed", [])
+
+
+@unreadable
+def test_requirements_that_cannot_be_decoded(scan, fake_pip, encode):
+    findings, check = scan({"requirements.txt": encode(PINS)}, pip_audit_scan.scan_pip)
+    assert (findings, check["status"], fake_pip) == ([], "could_not_run", [])
+    assert "could be decoded" in check["message"]
+    [detail] = check["details"]
+    assert detail.startswith("requirements.txt: cannot audit, the text cannot be decoded")
+
+
+def test_one_unreadable_requirements_file_does_not_stop_the_others(scan, fake_pip):
+    findings, check = scan({"a/requirements.txt": PINS.encode("utf-16-le"), "b/requirements.txt": "flask==0.12\n"},
+                           pip_audit_scan.scan_pip)
+    assert ([f.file for f in findings], check["status"]) == (["b/requirements.txt"], "incomplete")
+    assert ["cannot be decoded" in detail for detail in check["details"]] == [True]
+
+
+LOCK_TEXT = json.dumps({"packages": {"": {"description": "caf\xe9"}, "node_modules/lodash": {"version": "4.17.15"}}},
+                       ensure_ascii=False, indent=1) + "\n"
+MANIFEST = '{\n "description": "caf\xe9",\n "dependencies": {\n  "lodash": "4.17.15"\n }\n}\n'
+
+
+@readable
+def test_npm_files_in_any_encoding(scan, fake_npm, encode):
+    findings, check = scan({"package.json": encode(MANIFEST), "package-lock.json": encode(LOCK_TEXT)}, npm_audit.scan_npm)
+    assert (check["status"], check["details"]) == ("completed", [])
+    assert [(f.file, f.line) for f in findings if f.evidence.startswith("lodash")] == [("package.json", 4)]
+
+
+@unreadable
+@pytest.mark.parametrize("bad", ["package.json", "package-lock.json"])
+def test_npm_files_that_cannot_be_decoded(scan, fake_npm, encode, bad):
+    files = {"package.json": MANIFEST, "package-lock.json": LOCK_TEXT}
+    findings, check = scan({**files, bad: encode(files[bad])}, npm_audit.scan_npm)
+    assert (findings, check["status"]) == ([], "could_not_run")
+    [detail] = check["details"]
+    assert detail.startswith(f"{bad}: cannot audit, the text cannot be decoded")
+
+
+SOURCES = {
+    "a.js": 'eval(x);\n// caf\xe9\nconst password = "' + SECRET + '";\neval(y);\n',
+    "b.py": "eval(x)\n# caf\xe9\neval(y)\n",
+    ".env": f"DB_PASSWORD={SECRET}\n# caf\xe9\nAPI_TOKEN={SECRET}\n",
+}
+
+
+def test_code_scan_in_any_encoding(scan):
+    # One project with a folder per encoding, so Semgrep starts only once.
+    findings, check = scan({f"{name}/{file}": encode(text) for name, encode in ENCODINGS.items()
+                            for file, text in SOURCES.items()})
+    expected = [(".env", 1), (".env", 3), ("a.js", 1), ("a.js", 3), ("a.js", 4), ("b.py", 1), ("b.py", 3)]
+    for name in ENCODINGS:
+        assert sorted((f.file.split("/")[1], f.line) for f in findings if f.file.startswith(name + "/")) == expected
+    assert check["status"] == "completed"
+    assert not any(SECRET in f.evidence or "\0" in f.evidence for f in findings)
+
+
+def test_code_scan_lists_files_that_cannot_be_decoded(scan):
+    # A .env file is only read by text rules, for which Semgrep reports no problem itself.
+    findings, check = scan({f"{name}/.env": encode(SOURCES[".env"]) for name, encode in UNREADABLE.items()}
+                           | {"ok.js": "eval(x)\n"})
+    assert ("ok.js", 1, "exec-js-eval") in places(findings)
+    assert not any(SECRET in finding.evidence for finding in findings)
+    assert check["status"] == "incomplete"
+    assert [detail.split(": ")[0] for detail in check["details"]] == sorted(f"{name}/.env" for name in UNREADABLE)
+    assert all("cannot be decoded" in detail for detail in check["details"])
 
 
 @online

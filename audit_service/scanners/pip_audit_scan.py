@@ -12,6 +12,7 @@ import re
 from .findings import Finding, shorten
 from .rule_texts import RULES
 from .run_tool import find_tool, run_tool, tool_version
+from .text_files import CANNOT_DECODE, CannotDecode, read_text
 
 SECONDS = 60
 MAX_ROUNDS = 5
@@ -21,6 +22,9 @@ OTHER_FILES = ("pyproject.toml", "pipfile", "pipfile.lock", "poetry.lock", "uv.l
 
 _PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*={2,3}\s*([^\s;,]+)\s*(?:;.*)?$")
 _VERSION = re.compile(r"v?(?:\d+!)?\d+(?:\.\d+)*(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?(?:\+[a-z0-9.]+)?", re.I)
+# A real address, "name @ address", or a local folder or package file.
+_ADDRESS = re.compile(r"[a-z][a-z0-9+.-]*://|file:|[\w.-]+\s*(?:\[[^\]]*\])?\s*@\s*\S|\.{0,2}[\\/]|~[\\/]|[a-z]:[\\/]"
+                      r"|\.{1,2}$|[\w.-]+(?:[\\/][\w.+-]+)+[\\/]?$|\S+\.(?:whl|zip|tar\.\w+|tgz)$", re.I)
 _NAME_ONLY = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(?:[<>=!~;].*)?$")
 
 
@@ -48,6 +52,7 @@ def read_requirements(text):
             line = line[:-1] + " " + next(lines, (0, ""))[1]
         line = re.sub(r"(^|\s)#.*", "", line)
         line = re.sub(r"\s--hash[= ]\S+", "", line).strip()
+        line = re.sub(r"\s+", " ", line)   # very long gaps would make the patterns below slow
         if not line:
             continue
         pin = _PIN.match(line)
@@ -56,10 +61,14 @@ def read_requirements(text):
         elif line.startswith("-"):
             if re.match(r"-(?:r|c|e)\b|--(?:requirement|constraint|editable)\b", line):
                 skipped.append((number, "refers to another file, folder or address"))
+        elif _ADDRESS.match(line):
+            skipped.append((number, "is an address or a local path, not a package from PyPI"))
         elif name := _NAME_ONLY.match(line):
             skipped.append((number, f"{name[1]} has no exact version (==)"))
+        elif "\ufffd" in line:
+            skipped.append((number, "has characters that cannot be decoded"))
         else:
-            skipped.append((number, "is an address or not a plain package"))
+            skipped.append((number, "is not in the form name==version"))
     return pins, skipped
 
 
@@ -110,12 +119,19 @@ def scan_pip(project, work):
     if not tool:
         return [], check("could_not_run", "Cannot audit: pip-audit is not installed.")
 
-    found, details = [], []
+    found, details, unreadable = [], [], 0
     for path in requirements:
         name = path.relative_to(project).as_posix()
-        pins, skipped = read_requirements(path.read_text(encoding="utf-8-sig", errors="replace"))
+        try:
+            pins, skipped = read_requirements(read_text(path))
+        except CannotDecode:
+            details.append(f"{name}: cannot audit, {CANNOT_DECODE}")
+            unreadable += 1
+            continue
         found += [(name, line, normalize(package), version) for line, package, version in pins]
         details += [f"{name} line {line}: cannot audit, {reason}" for line, reason in skipped]
+    if unreadable == len(requirements):
+        return [], check("could_not_run", "Cannot audit: no requirements file could be decoded.", limit(details))
     if not found:
         return [], check("could_not_run", "Cannot audit: no package has an exact version (==).", limit(details))
 
