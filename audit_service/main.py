@@ -1,8 +1,12 @@
 """BrowseShield Audit: a small service on the user's own computer (PRD 4.2).
 
 It receives a project ZIP from our extension, checks and extracts it into a temporary
-folder, deletes that folder and returns the result. It does not scan anything yet
-(Phase 7). It makes no network calls and keeps nothing after the request.
+folder, runs the scanners on it, deletes the folder and returns the findings. It keeps
+nothing after the request and never runs code from the project.
+
+Network: the code scan is offline. Only npm audit and pip-audit go online, and only when
+the request says that the user agreed (X-BrowseShield-Online: yes). They send package
+names and versions, nothing else from the project.
 
 How it defends against other websites calling it. A website open in the same browser can
 try to send requests to 127.0.0.1, so before any of the upload is read:
@@ -41,6 +45,11 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from starlette.requests import ClientDisconnect
 
+from scanners.findings import finish
+from scanners.npm_audit import scan_npm
+from scanners.pip_audit_scan import scan_pip
+from scanners.run_tool import TEMP_PREFIX, LeftoverError, delete_folder
+from scanners.semgrep_scan import scan_code
 from zip_validator import Limits, ZipRejected, extract_zip
 
 HOST = "127.0.0.1"
@@ -48,8 +57,9 @@ PORT = 8765
 # The ID comes from the public "key" in extension/manifest.json.
 EXTENSION_ORIGIN = "chrome-extension://ipmojdmegnfcjeockkbapkogkoefbjja"
 TOKEN_FILE = Path.home() / ".browseshield" / "audit_token"
-TEMP_PREFIX = "browseshield-audit-"
 STALE_SECONDS = 60 * 60
+LIMITS_TEXT = ("These checks cannot find every vulnerability. A result without findings is not a guarantee "
+               "that the project has no security problems.")
 
 log = logging.getLogger("browseshield.audit")
 
@@ -72,16 +82,6 @@ def load_token(path=TOKEN_FILE):
 
 
 # --- Temporary folders ----------------------------------------------------------
-
-def delete_folder(folder):
-    """Delete a folder. Return False if it is still there."""
-    for wait in (0, 0.2, 1):   # Windows antivirus can hold a new file for a moment
-        time.sleep(wait)
-        shutil.rmtree(folder, ignore_errors=True)
-        if not os.path.lexists(folder):
-            return True
-    return False
-
 
 def delete_stale_folders(temp_root):
     """Remove folders left behind if the service was killed during an upload."""
@@ -140,10 +140,25 @@ async def save_upload(request, path, limits):
     return size
 
 
-def accepted(zip_bytes, result):
+def scan(project, work, online):
+    """Run all checks on the extracted project. Returns the part of the answer about them."""
+    project, work = project.resolve(), work.resolve()
+    findings, checks = [], []
+    scanners = [scan_code] + ([scan_npm, scan_pip] if online else [])
+    for scanner in scanners:
+        found, check = scanner(project, work)
+        findings += found
+        checks.append(check)
+    if not online:
+        checks.append({"name": "Dependencies (npm audit, pip-audit)", "status": "not_requested",
+                       "message": "Not checked, because the online check was not selected.", "details": []})
+    return {"checks": checks, **finish(findings)}
+
+
+def accepted(zip_bytes, result, report):
     return JSONResponse({
         "status": "accepted",
-        "message": "The ZIP passed the upload checks. No security scan has run yet.",
+        "message": LIMITS_TEXT,
         "zip_bytes": zip_bytes,
         "entries_total": result.entries_total,
         "files_extracted": result.files_extracted,
@@ -151,6 +166,7 @@ def accepted(zip_bytes, result):
         "skipped_folders": result.skipped_folders,
         "skipped_files_total": result.skipped_files_total,
         "skipped_files": result.skipped_files,
+        **report,
     })
 
 
@@ -167,18 +183,21 @@ def create_app(token, limits=Limits(), temp_root=None, origin=EXTENSION_ORIGIN, 
         project.mkdir()
         zip_bytes = await save_upload(request, zip_path, limits)
         result = await run_in_threadpool(extract_zip, zip_path, project, limits)
-        # Phase 7 will run the scanners here, before the folder is deleted.
-        return accepted(zip_bytes, result)
+        work = folder / "work"
+        work.mkdir()
+        online = request.headers.get("x-browseshield-online") == "yes"
+        report = await run_in_threadpool(scan, project, work, online)
+        return accepted(zip_bytes, result, report)
 
     @app.post("/audit/upload")
     async def upload(request: Request):
         if not busy.acquire(blocking=False):
             return refuse(409, "busy", "Another upload is still being checked. Try again in a moment.")
-        folder = None
+        folder, leftover = None, False
         try:
             folder = Path(tempfile.mkdtemp(prefix=TEMP_PREFIX, dir=temp_root))
             response = await check_upload(request, folder)
-            log.info("Upload accepted")
+            log.info("Upload checked")
         except ZipRejected as error:
             log.info("Upload rejected: %s", error.code)
             status = 413 if error.code == "zip_too_large" else 422
@@ -187,14 +206,17 @@ def create_app(token, limits=Limits(), temp_root=None, origin=EXTENSION_ORIGIN, 
         except ClientDisconnect:
             log.info("Upload cancelled")
             response = refuse(400, "cancelled", "The upload was cancelled.")
+        except LeftoverError:
+            leftover = True   # a scanner's own temporary folder
         except Exception as error:
             # Only the type: the text of an error can quote what was uploaded.
             log.error("Upload failed: %s", type(error).__name__)
             response = refuse(500, "internal_error", "The service could not check this ZIP.")
         finally:
-            deleted = folder is None or delete_folder(folder)
+            if folder is not None and not delete_folder(folder):
+                leftover = True
             busy.release()
-        if not deleted:
+        if leftover:
             log.error("The temporary folder could not be deleted")
             return refuse(500, "cleanup_failed", "The temporary copy of your project could not be deleted. "
                           f"Delete folders starting with {TEMP_PREFIX} in your temporary folder.")

@@ -2,6 +2,157 @@
 
 Only measured numbers are written here. Each section says when and how they were measured.
 
+## Phase 7: scanners and findings (measured 2026-12-24)
+
+Measured on the Linux cloud VM (4 cores) with Python 3.13.18, semgrep 1.190.0, pip-audit
+2.10.1, Node.js 22.24.0 and npm 10.9.9. For Windows, see "Windows results" below.
+
+| Check | Result |
+|---|---|
+| All Python tests, online ones included | 190 passed, 58 of them new in this phase |
+| Extension tests (`node --test tests/*.test.js`) | 121 passed, 0 failed, 1 skipped (needs local-only data) |
+
+### Code scan on the sample apps
+
+**These are three small apps we wrote ourselves, not real projects.** The numbers show
+that the rules work on the patterns they were written for. They say nothing about how
+many problems the scan finds in a real project. The planted flaws and our prediction for
+each one were committed before any rule was written (`tests/samples/*/expected.json`,
+commit `cf2b418`), but the same author wrote both.
+
+Two vulnerable apps (Express/React with 24 planted flaws, Flask/FastAPI/Django with 21):
+
+| Category | Planted | Expected to be found | Found | Missed | Falsely flagged |
+|---|---|---|---|---|---|
+| Secrets and private keys | 11 | 9 | 9 | 2 | 0 |
+| Unsafe HTML | 5 | 4 | 4 | 1 | 0 |
+| Dynamic execution | 7 | 5 | 5 | 2 | 0 |
+| SQL built from strings | 6 | 4 | 4 | 2 | 0 |
+| CORS | 5 | 5 | 5 | 0 | 0 |
+| Debug mode | 2 | 2 | 2 | 0 | 0 |
+| Security headers | 2 | 2 | 2 | 0 | 0 |
+| Authorization | 7 | 6 | 6 | 1 | 0 |
+| **Total** | **45** | **37** | **37** | **8** | **0** |
+
+**Clean app** (look-alikes that should not be flagged): **1 false flag.** The form label
+`password: "Password"` is reported as a possible secret. We kept this result and did not
+change the rule to fit our own sample.
+
+**The 8 missed flaws**, all predicted:
+- a key split into two strings, and a password stored as base64
+- HTML built with Flask's `render_template_string`
+- a shell command in Node's `child_process.exec`, and `os.system` reached through `getattr`
+- SQL put together with `join`, and SQL built in another function
+- a route where any logged-in user can read any invoice (the check exists but is not enough)
+
+**First scan against final scan:** the first full scan found 36 of the 37 at the right
+line. The other one (`config.yaml`) was found but reported one line too low, because of a
+bug in our line counting. That was fixed. Two masking details were also fixed (`true` was
+masked like a secret, a closing quote was missing). While writing tests we also fixed the
+inline-script rule, which flagged a constant text. No rule was changed to find more
+planted flaws.
+
+**Time:** 2.4 to 3.1 seconds per app over 3 runs each (7 to 8 small files). Large projects
+were not measured.
+
+### Dependency checks (online, real registries)
+
+| Sample | Result |
+|---|---|
+| `lodash` 4.17.15 in `package-lock.json` | found, High (npm's rating) |
+| `jinja2==2.10` in `requirements.txt` | found, Medium (pip-audit gives no severity) |
+| `requests>=2.0` in `requirements.txt` | reported as "cannot audit", no exact version |
+
+These answers come from live databases and will change over time.
+
+### How the tools behaved (tested before we designed the checks)
+
+| Tested | What happened | What the service does |
+|---|---|---|
+| `npm audit` in a project whose `.npmrc` names another registry and uses `_authToken=${SECRETENV}` | **npm sent the request to that server, with the value of the environment variable as a login token** | npm runs in an empty folder with only cleaned names and versions, a fixed registry, empty npm settings and an environment without the user's variables |
+| `npm audit` without a lockfile | stops with an error (`ENOLOCK`) | "cannot audit" |
+| `npm audit --package-lock-only --ignore-scripts` on a project with install scripts | no script ran, nothing was installed | these options are always used |
+| `pip-audit -r` (its documentation) | works like `pip install`, which can run package code | always `--no-deps --disable-pip` |
+| `pip-audit --no-deps --disable-pip` with `-e .`, `-r <address>` or `--index-url` lines | accepted without a message that these lines were not checked; `setup.py` did not run and our test server was not contacted | our own list of `name==version` lines is used; other lines are reported |
+| `pip-audit` with one package without an exact version | the whole check fails | only that package is reported as "cannot audit" |
+| Semgrep with a project `.semgrepignore` | the listed files were skipped without a message | the file is replaced in the temporary copy |
+| Semgrep's default ignore list | skips `tests/` and `*.min.js` | switched off by the same replacement |
+| `nosemgrep` comments | hide a finding by default | ignored (`--disable-nosem`) |
+| Semgrep JSON without a login | the code line is replaced by "requires login" | the service reads the line itself and masks it |
+| Semgrep scan with local rules, all system calls traced | 0 connection attempts | a test repeats the scan with no network at all |
+| `semgrep --validate` | tries to contact semgrep.dev | never used |
+
+### Windows results
+
+**Measured by the user on native Windows (Python 3.13.1, Semgrep's native beta), before
+the fixes below:**
+
+| Check | Result |
+|---|---|
+| Sample apps (`tests/sample_apps.py`) | same as Linux: 45 planted, 37 found, 8 missed, 1 false flag in the clean app |
+| `pytest` (190 tests) | 178 passed, 9 failed, 2 skipped, and 1 test with 2 errors |
+
+**Causes.** The user's output was cut off after the first failures. The same 9 failures, 2
+errors and 2 skips were then reproduced on Linux with the Windows versions of Python
+3.13.1 and Semgrep 1.190.0 under Wine 9.0, using folders with the same path lengths.
+
+| Tests | Cause | Kind |
+|---|---|---|
+| 8 failures: every test that needs a finished Semgrep scan (3 sample apps, hidden files, unchecked files, line ends, known secret, real scan through the service) | On Windows, Semgrep makes a socket file in its temporary folder, and the path of such a file has a small limit. Measured: a folder path of 79 characters works, 80 fails. We gave Semgrep a folder deep inside our own: 93 characters or more in the tests | **Product problem** |
+| 1 failure: tools do not get the user's variables | The test searched for a path in printed text, where Windows backslashes are doubled. The variables themselves were right | Test problem |
+| 2 errors, both from 1 test: too many files | pytest puts the test name in an environment variable, and the name held a whole ZIP. Windows allows 32,767 characters | Test problem |
+
+**The product problem in practice:** the service used a 71-character folder on the user's
+PC, so it was below the limit there. A Windows user name 9 characters longer would have
+reached 80, and every code scan would have ended with "could not run". It would not have
+been shown as a clean result.
+
+**Fixes:** each tool now gets its own temporary folder directly in the system's one (61
+characters on the user's PC), and it is always deleted. If the path is still too long, the
+answer says so and how to fix it. No test was removed, skipped or made less strict; 7
+were added, one of them for the exact limit (it runs on Windows only).
+
+**After the fixes** (197 tests):
+
+| Where | Result |
+|---|---|
+| Linux | 194 passed, 3 skipped (1 needs internet, 2 are for Windows only) |
+| Windows Python and Semgrep under Wine: scanner and service tests (98) | 96 passed, 2 skipped (1 needs internet, 1 needs Linux) |
+| Windows Python under Wine: ZIP tests (55, not changed) | 55 passed |
+| The user's Windows PC | **not measured yet** |
+
+Wine is not Windows. It has no support for this kind of socket file, so a small stand-in
+was used for it; the length limit itself is in Semgrep's own program and was not changed.
+
+**Still not tested on Windows:** npm audit and pip-audit against the real registries, an
+upload from Chrome, deleting folders while antivirus software reads them, scan times, and
+the WSL steps.
+
+### Limitations
+
+1. **Static analysis cannot find every vulnerability.** A result without findings is not a
+   guarantee that a project has no security problems. The answer and the page say so.
+2. **It cannot find:** wrong business logic, one user reading another user's data, checks
+   that exist but are wrong, problems that need several files to see, settings in hosting,
+   proxies or CDNs, and anything that only shows while the app runs.
+3. **Values are not followed far.** SQL strings are followed inside one function only.
+   For HTML and `eval` the scan does not know if the value comes from a user.
+4. **"Missing" findings (headers, authorization) are low confidence.** They only mean
+   that nothing was visible in that file.
+5. **Only JavaScript, TypeScript and Python are understood as code.** Scripts inside HTML
+   files are only searched as text, and only for `innerHTML`, `outerHTML` and
+   `document.write`. Vue and Svelte files are skipped.
+6. **Masking uses patterns.** A secret in an unusual form could still show in the evidence
+   line of another finding. The evidence only goes to the user's own page.
+7. **Dependencies:** only `package-lock.json`/`npm-shrinkwrap.json` and exact `==` versions
+   in requirements files. If a project uses several versions of one npm package, some
+   advisories may not apply to each version (the finding says so).
+8. **Private package names** are sent to npmjs.org and pypi.org when the online check is
+   selected. The page says so before the user agrees.
+9. **Limits:** files over 1 MB, or slower than 10 seconds per rule, are listed as not
+   fully checked. After 120 seconds the code scan stops and reports no result. At most 500
+   findings, and 50 per rule, are returned; the number left out is reported.
+
 ## Phase 6: ZIP upload and extraction (measured 2026-12-24)
 
 No security scanning exists yet, so there are no scan results here.

@@ -1,0 +1,45 @@
+rules:
+  - id: html-dom-write
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: HTML built from a value
+    patterns:
+      - pattern-either:
+          - pattern: $X.innerHTML = $V
+          - pattern: $X.innerHTML += $V
+          - pattern: $X.outerHTML = $V
+          - pattern: $X.outerHTML += $V
+          - pattern: $X.insertAdjacentHTML($P, $V)
+          - pattern: document.write($V)
+          - pattern: document.writeln($V)
+      - metavariable-pattern:
+          metavariable: $V
+          patterns:
+            - pattern-not: '"..."'
+            - pattern-not: DOMPurify.sanitize(...)
+
+  - id: html-react-dangerous
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: dangerouslySetInnerHTML with a value
+    patterns:
+      - pattern-either:
+          - pattern: '<$T ... dangerouslySetInnerHTML={{__html: $V}} ... />'
+          - pattern: '<$T ... dangerouslySetInnerHTML={$V} ... />'
+          - pattern: '{dangerouslySetInnerHTML: {__html: $V}}'
+      - metavariable-pattern:
+          metavariable: $V
+          patterns:
+            - pattern-not: '"..."'
+            - pattern-not: DOMPurify.sanitize(...)
+            - pattern-not: '{__html: DOMPurify.sanitize(...)}'
+            - pattern-not: '{__html: "..."}'
+
+  # Scripts inside HTML files are text for Semgrep, so this is only a text search.
+  - id: html-inline-script
+    languages: [regex]
+    severity: WARNING
+    message: HTML built from a value in an inline script
+    paths:
+      include: ["*.html", "*.htm"]
+    pattern-regex: '\.(?:inner|outer)HTML[ \t]*\+?=(?!=)(?![ \t]*(?:"[^"\n]*"|''[^''\n]*''|`[^`$\n]*`)[ \t\r]*(?:;|\n|$))[^\n]+|\bdocument\.write(?:ln)?\((?![ \t]*(?:"[^"\n]*"|''[^''\n]*'')[ \t]*\))[^\n]+'

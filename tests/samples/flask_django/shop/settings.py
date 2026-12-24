@@ -1,0 +1,6 @@
+import os
+
+SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
+DEBUG = True
+SESSION_COOKIE_SECURE = False
+CORS_ALLOW_ALL_ORIGINS = True

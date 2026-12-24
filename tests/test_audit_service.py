@@ -23,7 +23,6 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import main as service  # noqa: E402  (audit_service/main.py)
 from test_zip_validator import make_zip, patch_headers, special  # noqa: E402
-from zip_validator import Limits  # noqa: E402
 
 TOKEN = "test-token"
 MB = 1024 * 1024
@@ -41,7 +40,7 @@ class Client:
         return {name: value for name, value in headers.items() if value is not None}
 
     def send(self, body=GOOD, method="POST", path="/audit/upload", chunked=False, **changes):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=150)
         connection.request(method, path, body=iter([body]) if chunked else body,
                            headers=self.headers(**changes), encode_chunked=chunked)
         response = connection.getresponse()
@@ -54,15 +53,18 @@ class Client:
 
 
 @pytest.fixture
-def start(tmp_path):
+def start(tmp_path, monkeypatch):
     servers = []
 
-    def _start(**options):
+    def _start(real_scan=False, **options):
         listener = socket.socket()
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
         temp_root = tmp_path / "temp"
         temp_root.mkdir(exist_ok=True)
+        if not real_scan:   # most tests are about the service; a real scan takes seconds
+            monkeypatch.setattr(service, "scan_code", lambda project, work: ([], {
+                "name": "stub", "status": "completed", "message": "", "details": []}))
         app = service.create_app(TOKEN, temp_root=temp_root, host=f"127.0.0.1:{port}", **options)
         server = uvicorn.Server(uvicorn.Config(app, log_level="trace"))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]})
@@ -91,7 +93,8 @@ def test_good_zip(client):
     result = json.loads(text)
     assert response.status == 200
     assert result["status"] == "accepted"
-    assert "No security scan has run yet" in result["message"]
+    assert "cannot find every vulnerability" in result["message"]
+    assert [check["status"] for check in result["checks"]] == ["completed", "not_requested"]
     assert (result["files_extracted"], result["entries_total"]) == (1, 3)
     assert result["skipped_files"] == ["logo.png"]
     assert result["skipped_folders"] == {"node_modules": 1}
@@ -106,7 +109,9 @@ def test_good_zip(client):
     (make_zip([(f"{i}.js", "") for i in range(5_001)]), "too_many_files"),
     (b"not a zip", "not_a_zip"),
     (b"", "not_a_zip"),
-])
+], ids=["traversal", "absolute", "symlink", "bomb", "too_many_files", "not_a_zip", "empty"])
+# The ids matter: pytest puts them in an environment variable, and without them it would
+# use the whole ZIP, which is too long for Windows.
 def test_bad_zip_is_rejected_and_deleted(client, body, code):
     response, text = client.send(body)
     assert response.status == 422
@@ -161,6 +166,16 @@ def test_failed_delete_is_reported(client, monkeypatch):
     monkeypatch.setattr(service, "delete_folder", lambda folder: False)
     response, text = client.send()
     assert (response.status, json.loads(text)["code"]) == (500, "cleanup_failed")
+
+
+def test_leftover_of_a_scanner_is_reported(client, monkeypatch):
+    def scan_code(project, work):
+        raise service.LeftoverError
+
+    monkeypatch.setattr(service, "scan_code", scan_code)
+    response, text = client.send()
+    assert (response.status, json.loads(text)["code"]) == (500, "cleanup_failed")
+    assert client.leftovers() == []
 
 
 def test_old_leftovers_are_deleted_at_start(tmp_path, start):
@@ -275,6 +290,31 @@ def test_contents_never_reach_logs_or_answers(client, monkeypatch, caplog, capfd
     for place in (*answers, caplog.text, output.out, output.err):
         assert CANARY not in place
         assert "app/.env" not in place or place in answers   # file names: answers only
+
+
+def test_real_scan_answers_with_masked_findings(start, caplog):
+    caplog.set_level(logging.DEBUG)
+    client = start(real_scan=True)
+    code = f'const password = "{CANARY}";\ndb.query("SELECT * FROM t WHERE p = \'{CANARY}\' AND id = " + id);\n'
+    response, text = client.send(make_zip([("app.js", code), (".env", f"API_TOKEN={CANARY}\n")]))
+    result = json.loads(text)
+    assert response.status == 200
+    assert sorted((f["file"], f["line"], f["category"]) for f in result["findings"]) == [
+        (".env", 1, "secrets"), ("app.js", 1, "secrets"), ("app.js", 2, "sql")]
+    assert CANARY not in text
+    assert CANARY not in caplog.text
+    assert client.leftovers() == []
+
+
+@pytest.mark.parametrize("header, called", [(None, False), ("no", False), ("true", False), ("yes", True)])
+def test_online_checks_only_run_with_consent(client, monkeypatch, header, called):
+    calls = []
+    done = {"name": "n", "status": "completed", "message": "", "details": []}
+    monkeypatch.setattr(service, "scan_npm", lambda *a: calls.append("npm") or ([], done))
+    monkeypatch.setattr(service, "scan_pip", lambda *a: calls.append("pip") or ([], done))
+    _, text = client.send(X_BrowseShield_Online=header)
+    assert calls == (["npm", "pip"] if called else [])
+    assert ("not_requested" in text) is not called
 
 
 def test_no_outgoing_connections(client):

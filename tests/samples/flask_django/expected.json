@@ -1,0 +1,23 @@
+[
+  {"file": "app.py", "contains": "SECRET_KEY", "category": "secrets", "expect": "found"},
+  {"file": "app.py", "contains": "CORS(app", "category": "cors", "expect": "found"},
+  {"file": "app.py", "contains": "b64decode", "category": "secrets", "expect": "missed"},
+  {"file": "app.py", "contains": "LIKE", "category": "sql", "expect": "found"},
+  {"file": "app.py", "contains": "execute(query)", "category": "sql", "expect": "found"},
+  {"file": "app.py", "contains": "execute(build_query", "category": "sql", "expect": "missed"},
+  {"file": "app.py", "contains": "/delete\"", "category": "authorization", "expect": "found"},
+  {"file": "app.py", "contains": "/admin/export", "category": "authorization", "expect": "found"},
+  {"file": "app.py", "contains": "eval(", "category": "execution", "expect": "found"},
+  {"file": "app.py", "contains": "shell=True", "category": "execution", "expect": "found"},
+  {"file": "app.py", "contains": "runner(request", "category": "execution", "expect": "missed"},
+  {"file": "app.py", "contains": "return render_template_string", "category": "html", "expect": "missed"},
+  {"file": "app.py", "contains": "debug=True", "category": "debug", "expect": "found"},
+  {"file": "api.py", "contains": "CORSMiddleware, allow", "category": "cors", "expect": "found"},
+  {"file": "api.py", "contains": "@api.delete", "category": "authorization", "expect": "found"},
+  {"file": "shop/settings.py", "contains": "DEBUG = True", "category": "debug", "expect": "found"},
+  {"file": "shop/settings.py", "contains": "SESSION_COOKIE_SECURE", "category": "headers", "expect": "found"},
+  {"file": "shop/settings.py", "contains": "CORS_ALLOW_ALL_ORIGINS", "category": "cors", "expect": "found"},
+  {"file": "deploy.pem.txt", "contains": "BEGIN", "category": "secrets", "expect": "found"},
+  {"file": "config.yaml", "contains": "password", "category": "secrets", "expect": "found"},
+  {"file": "tests/config.py", "contains": "TEST_PASSWORD", "category": "secrets", "expect": "found"}
+]

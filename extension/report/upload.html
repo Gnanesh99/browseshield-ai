@@ -15,18 +15,19 @@
     <h2>What happens to your project</h2>
     <ul>
       <li>The ZIP goes only to the BrowseShield Audit service on this computer
-        (<code>127.0.0.1</code>). It is not sent to the internet.</li>
+        (<code>127.0.0.1</code>). Your code is not sent to the internet.</li>
       <li>The service checks the ZIP and unpacks it into a temporary folder. It never runs
         your files.</li>
       <li>The temporary folder is deleted when the check ends.</li>
     </ul>
 
     <h2>What will be scanned</h2>
-    <p><strong>In this version only the ZIP itself is checked:</strong> its size, number of files,
-      file types and paths. Your code is <strong>not</strong> scanned for security problems yet.
-      That is planned for the next version: JavaScript/TypeScript and Python code, and the
-      dependencies in <code>package.json</code> and <code>requirements.txt</code>.</p>
     <ul>
+      <li><strong>Code, without internet:</strong> JavaScript, TypeScript and Python code and
+        configuration files, for secrets, unsafe HTML, code run from text, SQL built from strings,
+        open CORS, debug mode, missing security headers and routes without a visible login check.</li>
+      <li><strong>Dependencies, only if you select it below:</strong> known vulnerabilities in the
+        packages of <code>package-lock.json</code> and <code>requirements.txt</code>.</li>
       <li><strong>Unpacked:</strong> code, HTML, CSS, configuration (including <code>.env</code>),
         dependency and text files.</li>
       <li><strong>Skipped:</strong> other file types, and the folders <code>node_modules</code>,
@@ -34,6 +35,7 @@
         <code>build</code>.</li>
       <li><strong>Limits:</strong> 50 MB ZIP, 200 MB unpacked, 5,000 unpacked files.</li>
     </ul>
+    <p>These checks cannot find every vulnerability. A result without findings is not a guarantee.</p>
   </section>
 
   <form id="upload-form">
@@ -51,6 +53,13 @@
         computer unpacks and checks it.</span>
     </label>
 
+    <label class="consent">
+      <input id="online" type="checkbox">
+      <span><strong>Optional: also check dependencies online.</strong> This sends the names and
+        versions of your packages, <strong>including private package names</strong>, to
+        <code>registry.npmjs.org</code> and <code>pypi.org</code>. Your code is not sent.</span>
+    </label>
+
     <button id="send" type="submit" disabled>Upload and check</button>
   </form>
 
@@ -61,6 +70,10 @@
     <details id="skipped" class="hidden">
       <summary id="skipped-title"></summary>
       <ul id="skipped-files"></ul>
+    </details>
+    <details id="raw" class="hidden">
+      <summary>Findings as JSON (the report page comes in the next version)</summary>
+      <pre id="raw-json"></pre>
     </details>
   </section>
 </main>

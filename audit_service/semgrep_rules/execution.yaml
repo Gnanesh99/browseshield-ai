@@ -1,0 +1,52 @@
+rules:
+  - id: exec-js-eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Code run from a string
+    pattern-either:
+      - patterns:
+          - pattern: eval($V)
+          - pattern-not: eval("...")
+      - patterns:
+          - pattern-either:
+              - pattern: new Function(..., $V)
+              - pattern: Function(..., $V)
+          - pattern-not: new Function("...")
+          - pattern-not: Function("...")
+
+  - id: exec-js-string-timer
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Timer that runs a string
+    pattern-either:
+      - pattern: setTimeout("...", ...)
+      - pattern: setInterval("...", ...)
+      - pattern: setTimeout("..." + $V, ...)
+      - pattern: setInterval("..." + $V, ...)
+      - pattern: setTimeout(`...${$V}...`, ...)
+      - pattern: setInterval(`...${$V}...`, ...)
+
+  - id: exec-py-eval
+    languages: [python]
+    severity: ERROR
+    message: Code run from a string
+    patterns:
+      - pattern-either:
+          - pattern: eval($V, ...)
+          - pattern: exec($V, ...)
+      - pattern-not: eval("...", ...)
+      - pattern-not: exec("...", ...)
+
+  - id: exec-py-shell
+    languages: [python]
+    severity: ERROR
+    message: Shell command built from a value
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.$F($V, ..., shell=True, ...)
+          - pattern: os.system($V)
+          - pattern: os.popen($V, ...)
+      - metavariable-pattern:
+          metavariable: $V
+          patterns:
+            - pattern-not: '"..."'
