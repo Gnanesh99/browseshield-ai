@@ -39,6 +39,17 @@ for the 2,210 URLs took 52.7 ms in total (about 0.024 ms per URL).
 These numbers are for this VM. A Windows PC will differ. Its values appear in the
 popup and in the popup's console ("BrowseShield AI model load took … ms").
 
+**Measured by the user in Chrome on Windows (2026-12-24):** one popup open per site,
+values as shown in the popup. Sites are written as the user reported them.
+
+| Site | Model load | Prediction | Phishing probability (raw) |
+|---|---|---|---|
+| google.com | 47.7 ms | 0.30 ms | 0.114 |
+| anits.org | 55.2 ms | 0.90 ms | 0.078 |
+| glassdoor.co.in | 36.4 ms | 1.40 ms | 0.355 |
+| gorlegnanesh.in | 42.7 ms | 0.40 ms | 0.152 |
+| codoilio.com/login | 57.9 ms | 0.50 ms | 0.184 |
+
 A web page could not fetch `chrome-extension://<id>/model/model.json` ("Failed to fetch"),
 because the file is not in `web_accessible_resources`.
 
