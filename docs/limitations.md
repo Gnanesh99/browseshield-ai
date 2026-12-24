@@ -31,12 +31,12 @@ What the project cannot do, in one place. Numbers and details are in `docs/resul
 3. **Only JavaScript, TypeScript and Python are understood.** `node_modules`, `venv`, `dist`, `build` and similar
    folders are skipped, and so are unknown file types.
 4. **Big projects may not be scanned.** The code scan stops after 120 seconds, and files over 1 MB are
-   not checked. The report says so. What counts is the amount of code: on native Windows 9.49 MB of made-up code
+   not checked. The report says so. What counts is the amount of code and, on Windows, also the number of files. On native Windows 9.49 MB of made-up code
    was stopped in one run and finished in another; on Linux it took 53 seconds.
    Real projects are usually small, because `node_modules`, `venv`, `.venv` and `.git` are skipped.
-5. **Native Windows is slow.** 100 small files took 13 to 29 seconds in total (Linux: 5), and 5,000 took more than 4 minutes.
+5. **Native Windows is slow.** 100 small files took 13 to 29 seconds in total (Linux: 5), and 5,000 took about 4 minutes.
    The 120 seconds only cover Semgrep. Before that, every file is opened once to check its text encoding, which
-   took 105 seconds for 2,000 files. Semgrep used about 900 MB of memory. The page shows no progress meanwhile.
+   took 105 seconds for 2,000 files and 117 seconds for 5,000. Semgrep used about 900 MB of memory. The page shows no progress meanwhile.
 6. **Dependencies:** only packages in `package-lock.json` or `npm-shrinkwrap.json`, and exact `==` versions in
    requirements files. Only known, published advisories are found.
 7. **The online check sends package names and versions** to npmjs.org and pypi.org, also private names.

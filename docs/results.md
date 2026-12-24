@@ -141,19 +141,23 @@ All five ZIPs that are one step over a limit were refused in under 0.5 s. 0 file
 |---|---|---|---|---|---|---|---|---|
 | 100 files of 5 KB | 13.2 s | 0.1 s | 5.3 s | 7.6 s | 0.0 s | 0.1 s | 887 MB | done |
 | 2,000 files of 5 KB | 179.7 s | 4.2 s | **104.6 s** | 69.7 s | 0.9 s | 0.2 s | 879 MB | done |
+| At the file limit (5,000 files of 500 bytes) | 217.9 s | 9.4 s | **116.8 s** | 87.9 s | 2.3 s | 1.4 s | 877 MB | done |
 
-The service without work used 47 MB. "At the file limit" was still running when these numbers were sent, so it has
-no row. Dependency checks were not selected. Memory shared by several programs is counted more than once on Windows.
+The service without work used 47 MB. 0 files were left behind. Dependency checks were not selected. Memory shared by several programs is counted more than once on Windows.
 
 - **The extra time is in "read and convert files".** This step opens every unpacked file once to check its
-  text encoding, before Semgrep starts, so it does not count for the 120 seconds. It took about 52 ms per file. On Linux
+  text encoding, before Semgrep starts, so it does not count for the 120 seconds. It took 23 to 53 ms per file. On Linux
   it takes 0.1 s for 5,000 files. Reading 5 KB cannot take that long by itself. Antivirus software that checks each new file
   when it is first opened would explain it, but this was not tested.
 - **The times vary a lot on Windows.** The same 2,000 files were stopped after 120 s in the first run and finished in
   69.7 s in the second. 100 files took 29.0 s and then 13.2 s. So a project of this size can get either result.
 
-**Why 5,000 tiny files finished and 2,000 bigger ones did not:** the time of Semgrep depends mostly on how much real code
-there is, not on the number of files or bytes. Measured on Linux with one Semgrep process (as on Windows),
+**Why did 5,000 tiny files finish in the first run, and 2,000 bigger ones not?** Two things take time in Semgrep: the amount
+of real code and, on Windows, also the number of files. In the second run both projects finished, and the 5,000 tiny files
+needed **longer** (87.9 s against 69.7 s) with a quarter of the code. Both are near the limit of 120 seconds, and the times vary a lot
+from run to run. So the first result was not a fixed rule.
+
+On Linux the number of files hardly matters. Measured there with one Semgrep process (as on Windows),
 several measurements at the same time, so only the comparison counts:
 
 | Files | Content | Size | Semgrep |
@@ -166,8 +170,7 @@ several measurements at the same time, so only the comparison counts:
 | 2,000 | 5 KB of code each | 9.49 MB | 90.8 s |
 | 2,000 | 5 KB of **comments** each | 9.79 MB | 9.0 s |
 
-The same amount of code takes about as long in 500 files as in 5,000. The 2,000 files have four times as much code
-as the 5,000 tiny ones. Our made-up files are nothing but short functions, which is a hard case.
+On Linux the same amount of code takes about as long in 500 files as in 5,000, and comments cost little. Our made-up files are nothing but short functions, which is a hard case.
 
 **What this means in practice:** `node_modules`, `venv`, `.venv` and `.git` are never unpacked, and without
 them a typical small project has few files. The user's real project had 8. The limits were not changed.
