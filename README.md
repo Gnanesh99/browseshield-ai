@@ -1,6 +1,39 @@
 # browseshield-ai
 
-BrowseShield AI is a Chrome extension with two modules, Protect and Audit. See `docs/PRD.md`.
+BrowseShield AI is a Chrome extension with two parts:
+
+- **Protect** checks the page you are on and says "No significant threat detected", "Suspicious" or "High
+  Risk", with reasons. On a risky page with a password field it shows a warning. It makes no network calls.
+- **Audit** scans a ZIP of your own web project (JavaScript, TypeScript, Python) and lists security
+  problems with suggested fixes. It uses a small service on your own computer.
+
+Neither part is a guarantee. Read [the limitations](docs/limitations.md).
+
+| Page | What is in it |
+|---|---|
+| [docs/PRD.md](docs/PRD.md) | Requirements and phases |
+| [docs/results.md](docs/results.md) | Everything that was measured |
+| [docs/limitations.md](docs/limitations.md) | What it cannot do |
+| [docs/demo.md](docs/demo.md) | What is built, and a demo script |
+| [docs/features.md](docs/features.md), [docs/dataset.md](docs/dataset.md) | The address features, the rules and the training data |
+
+## Get the project
+
+With [Git](https://git-scm.com/):
+
+```powershell
+git clone https://github.com/Gnanesh99/browseshield-ai.git
+```
+
+Or on GitHub: **Code**, then **Download ZIP**, and unpack it.
+
+## Install the extension (Protect)
+
+1. Open `chrome://extensions` in Chrome and switch on **Developer mode**.
+2. Click **Load unpacked** and choose the folder `extension` inside the project.
+3. Reload pages that were already open. Click the BrowseShield AI icon to see the result for a page.
+
+Protect works now. Audit also needs the service below.
 
 ## Audit service
 
@@ -166,8 +199,24 @@ node --test
 
 If Chrome is not found, set `BROWSESHIELD_CHROME` to the full path of `chrome.exe`.
 
-Expected against found on the sample apps (the numbers in `docs/results.md`):
+### Measurements
+
+These print the numbers used in `docs/results.md`. Close other programs first.
+
+Planted against found problems on the sample apps:
 
 ```powershell
 .\.venv\Scripts\python.exe tests\sample_apps.py
+```
+
+Scan times (memory is only measured on Linux). Takes several minutes:
+
+```powershell
+.\.venv\Scripts\python.exe tests\measure_audit.py
+```
+
+What Protect adds to a page. Takes a few minutes:
+
+```powershell
+node tests\measure_protect.js
 ```

@@ -5,3 +5,5 @@ __pycache__/
 .ipynb_checkpoints/
 .pytest_cache/
 .venv/
+# Sample projects with made-up secrets, from tests/sample_apps.py --zip
+demo_zips/

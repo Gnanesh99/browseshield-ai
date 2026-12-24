@@ -41,6 +41,73 @@ A review can miss problems. This is not a guarantee.
 | `tests/rules_test.html` in Chromium | all rows PASS |
 | Sample apps | same as before: 45 planted, 37 found, 1 false flag |
 
+## Phase 9: speed, memory and cleanup (measured 2026-12-24)
+
+Measured on the Linux VM (4 processors, 16 GB). **Not measured on Windows yet.** The scripts are
+in `tests/`, so the same can be measured there (see the README).
+
+### What Protect adds to a page
+
+`node tests/measure_protect.js`: Chromium 159.0.8154.112, 30 visits per page and browser, one browser with
+and one without the extension, in turns. All pages are made up and local, so there is no internet delay.
+Middle value; in brackets the value that 95% of the visits stay below.
+
+| Page | Page load without | with | Main thread work without | with | JavaScript added | Memory added |
+|---|---|---|---|---|---|---|
+| Small, no password field | 16.1 ms (21.3) | 21.0 ms (26.4) | 16.4 ms (20.5) | 19.5 ms (24.6) | 1.0 ms | 0.3 MB |
+| 5,000 links, no password field | 57.9 ms (95.1) | 173.8 ms (201.3) | 159.6 ms (212.7) | 169.0 ms (200.0) | 1.4 ms | 0.3 MB |
+| Small login page | 19.3 ms (27.4) | 32.8 ms (40.2) | 18.3 ms (26.5) | 37.2 ms (44.2) | 6.0 ms | 0.6 MB |
+| Login page with 5,000 links | 120.3 ms (136.3) | 217.0 ms (242.5) | 166.2 ms (184.4) | 225.8 ms (249.0) | 40.1 ms | 0.9 MB |
+
+- Loading the model takes 32.7 ms, once each time the service worker wakes up. Scoring one address takes
+  0.023 ms (average of 1,000). The worker uses 4.6 MB of JavaScript memory with the model loaded.
+- **On the large pages the load event comes about 100 ms later**, but the browser does not do that much
+  more work: on the page without a password field it is 9.5 ms. We did not look into why the event moves.
+- "Memory" is JavaScript memory only. What Chrome needs for the extension's own process is not included.
+
+### Scan time and memory of the Audit service
+
+`python tests/measure_audit.py`: the real service, one upload each, no online checks. Memory is the highest
+value of the service and all programs it starts. The made-up projects have ordinary JavaScript
+without findings.
+
+| Project | ZIP | Unpacked | Files | Time | Memory | Code scan |
+|---|---|---|---|---|---|---|
+| Sample app `express_react` | under 0.01 MB | under 0.01 MB | 8 | 2.4 s | 421 MB | done |
+| Sample app `flask_django` | under 0.01 MB | under 0.01 MB | 7 | 2.4 s | 406 MB | done |
+| Sample app `clean` | under 0.01 MB | under 0.01 MB | 7 | 2.3 s | 384 MB | done |
+| 100 files of 5 KB | 0.06 MB | 0.47 MB | 100 | 4.8 s | 403 MB | done |
+| 1,000 files of 5 KB | 0.63 MB | 4.75 MB | 1,000 | 27.4 s | 372 MB | done |
+| 2,000 files of 5 KB | 1.26 MB | 9.49 MB | 2,000 | 53.1 s | 427 MB | done |
+| At the file limit | 1.03 MB | 2.35 MB | 5,000 | 15.4 s | 364 MB | done |
+| At the size limit | 19.60 MB | 199.31 MB | 220 | 120.7 s | 1,819 MB | **could not run: stopped after 120 s** |
+
+- Without work the service uses about 35 MB.
+- **A project can be within the size limit and still be too big for the code scan.** Then the report says that
+  the scan was stopped, with no findings. In this test about 9.5 MB of code took 53 seconds.
+- The online checks were not timed here: they depend on the connection.
+
+| One step over a limit | Answer | Time |
+|---|---|---|
+| ZIP over 50 MB | refused: `zip_too_large` | 0.1 s |
+| 50,001 entries | refused: `too_many_entries` | under 0.05 s |
+| 5,001 files | refused: `too_many_files` | under 0.05 s |
+| Over 200 MB unpacked | refused: `too_much_data` | under 0.05 s |
+| Zip bomb (20 MB in 0.02 MB) | refused: `ratio_too_high` | under 0.05 s |
+
+**Cleanup:** after every upload in both tables, 0 files or folders were left in the temporary folder.
+
+## Phase 9: false alarms in everyday use
+
+For the user to fill in while browsing normally with the extension. One row per page that got
+Suspicious or High Risk although it is a real, legitimate page. **No entries yet.** Also note how many
+pages with a password field were visited in total, or the number of rows says nothing.
+
+| Date | Address (without private parts) | Level | Reasons shown | What the page really is |
+|---|---|---|---|---|
+
+Pages with a password field visited in total: not recorded yet.
+
 ## Bug: files saved as UTF-16 were not read (found and fixed 2026-12-24)
 
 **How it was found:** the user uploaded a real project on Windows. Its `requirements.txt` has
