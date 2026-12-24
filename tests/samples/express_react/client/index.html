@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html>
+<body>
+  <div id="hello"></div>
+  <script>
+    const name = new URLSearchParams(location.search).get("name");
+    document.getElementById("hello").innerHTML = "Hello " + name;
+  </script>
+</body>
+</html>
