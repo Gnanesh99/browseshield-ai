@@ -2,6 +2,141 @@
 
 Only measured numbers are written here. Each section says when and how they were measured.
 
+## Phase 4: model in the extension (measured 2026-12-24)
+
+### Parity: `model.js` vs. scikit-learn
+
+`extension/model.js` walks the 100 trees in `extension/model/model.json` and averages
+the leaf probabilities. `tests/model.test.js` (`node --test`) computes features from
+each URL with `features.js` and compares the result with scikit-learn's `predict_proba`.
+The URLs come from the test set but are used only for this comparison, not to measure
+accuracy.
+
+| Check | URLs | Features equal | Largest probability difference | Labels that differ at 0.5 |
+|---|---|---|---|---|
+| Committed fixture `tests/fixtures/model_parity.json` (25 legitimate, 25 phishing, seed 42) | 50 | 50 / 50 | 3.3 × 10⁻¹⁶ | 0 |
+| All exported test URLs (local data only, skipped in a fresh clone) | 2,210 | 2,210 / 2,210 | 3.3 × 10⁻¹⁶ | 0 |
+
+The test tolerance is 1 × 10⁻⁹. The 50 fixture probabilities range from 0.0169 to 0.9974.
+The model file was moved from `ml/model/` to `extension/model/` and is byte-for-byte the
+Phase 3 file (2,012,810 bytes).
+
+### Inference time in the extension
+
+Measured with the unpacked extension in headless Chromium 158.0.8127.88 (Playwright,
+4-core Intel Xeon at 2.30 GHz, Linux cloud VM). The popup was opened 50 times. Each open
+reads and parses `model.json` again, as in real use. Times come from `performance.now()`,
+which has 0.1 ms resolution in extension pages.
+
+| Step | Median | 95th percentile | Min / max |
+|---|---|---|---|
+| Load model (fetch from the extension package + JSON parse), per popup open | 24.05 ms | 31.6 ms | 19.1 / 34.4 ms |
+| One prediction in the popup (first call after load) | 0.3 ms | 2.0 ms | |
+
+After the model is loaded and the code has warmed up, predicting all 2,210 test URLs in
+one loop took 0.013 to 0.016 ms per URL (10 passes). Feature extraction plus prediction
+for the 2,210 URLs took 52.7 ms in total (about 0.024 ms per URL).
+These numbers are for this VM. A Windows PC will differ. Its values appear in the
+popup and in the popup's console ("BrowseShield AI model load took … ms").
+
+A web page could not fetch `chrome-extension://<id>/model/model.json` ("Failed to fetch"),
+because the file is not in `web_accessible_resources`.
+
+### Threshold analysis (validation data only, test set not scored)
+
+`ml/notebooks/threshold_analysis.ipynb`. A URL is labeled phishing when
+`probability >= cut-off`. Two sets of probabilities, each from a model that did not see
+the URL's domain:
+
+- **Validation split:** shipped settings (100 trees, max_depth 12, seed 42) trained on
+  the training split only (3,514 legitimate, 3,475 phishing), scored on the validation
+  split (1,230 legitimate, 1,571 phishing). The shipped model itself was trained on
+  train + validation, so its own validation scores would be in-sample.
+- **Out-of-fold (OOF):** grouped 5-fold cross-validation over train + validation
+  (4,744 legitimate, 5,046 phishing), grouped by `site_domain`, max_depth 12. Fold sizes
+  2,393 / 1,955 / 1,732 / 1,589 / 2,121.
+
+The notebook rebuilds the Phase 3 split and checks that its test rows equal
+`test_set.csv`, then drops them without scoring. It also reproduces the Phase 3
+validation F1 for depth 12 (0.8475).
+
+| Cut-off | Validation FPR (FP / 1,230) | Validation recall | OOF FPR (FP / 4,744) | OOF recall |
+|---|---|---|---|---|
+| 0.05 | 74.31% (914) | 99.30% | 75.25% (3,570) | 99.68% |
+| 0.10 | 63.58% (782) | 98.28% | 61.42% (2,914) | 98.99% |
+| 0.15 | 53.90% (663) | 97.20% | 51.10% (2,424) | 97.96% |
+| 0.20 | 42.03% (517) | 95.23% | 40.60% (1,926) | 96.41% |
+| 0.25 | 35.61% (438) | 93.63% | 33.96% (1,611) | 95.05% |
+| 0.30 | 28.78% (354) | 91.98% | 28.48% (1,351) | 93.08% |
+| 0.35 | 23.98% (295) | 90.01% | 24.07% (1,142) | 91.42% |
+| 0.40 | 21.06% (259) | 87.84% | 20.78% (986) | 89.46% |
+| 0.45 | 17.97% (221) | 85.42% | 17.92% (850) | 86.96% |
+| 0.50 | 14.55% (179) | 81.92% | 15.43% (732) | 83.91% |
+| 0.55 | 11.63% (143) | 77.91% | 12.35% (586) | 79.65% |
+| 0.60 | 8.94% (110) | 73.52% | 9.80% (465) | 75.39% |
+| 0.65 | 6.50% (80) | 68.36% | 7.78% (369) | 71.15% |
+| 0.70 | 4.55% (56) | 61.74% | 5.71% (271) | 66.53% |
+| 0.75 | 3.01% (37) | 55.06% | 4.43% (210) | 60.48% |
+| 0.80 | 1.95% (24) | 48.38% | 3.16% (150) | 54.06% |
+| 0.85 | 0.89% (11) | 39.27% | 2.13% (101) | 45.72% |
+| 0.90 | 0.41% (5) | 29.60% | 1.22% (58) | 36.27% |
+| 0.95 | 0.24% (3) | 16.61% | 0.40% (19) | 24.95% |
+
+Lowest cut-off with FPR at or below the target (every distinct probability tried):
+
+| Target FPR | Source | Cut-off | False positives it rests on | FPR | Recall |
+|---|---|---|---|---|---|
+| 1% | Validation split | 0.8442 | 12 of 1,230 | 0.98% | 40.42% (635 / 1,571) |
+| 1% | OOF, 5 folds | 0.9080 | 47 of 4,744 | 0.99% | 34.34% (1,733 / 5,046) |
+| 5% | Validation split | 0.6810 | 61 of 1,230 | 4.96% | 64.54% (1,014 / 1,571) |
+| 5% | OOF, 5 folds | 0.7293 | 237 of 4,744 | 5.00% | 63.34% (3,196 / 5,046) |
+
+What this says:
+- The model alone cannot reach a low false-positive rate without losing most of its
+  recall: at about 1% FPR it finds 34% to 40% of phishing URLs; at about 5%, 63% to 65%.
+- The two sources disagree on the 1% cut-off (0.844 vs. 0.908). The validation figure
+  rests on only 12 false positives, so one legitimate URL more or less moves it. The OOF
+  figure rests on 47 and covers 3.9 times as many legitimate URLs, so it is the steadier
+  of the two. Neither has been checked on the test set.
+- The max_depth (12) was chosen on the validation split in Phase 3, and that split is
+  also part of both analyses here, so both may be slightly optimistic.
+- These cut-offs are for the model score alone. Phase 5 combines it with page rules.
+
+### Extra check: model without `is_https` (validation data only)
+
+Trained on the training split only; max_depth chosen by validation F1 from
+{8, 12, 16, None} for both models (both chose 12). Validation F1 by depth: all 18
+features 0.8417 / 0.8475 / 0.8465 / 0.8430; without `is_https` 0.8321 / 0.8384 / 0.8336 /
+0.8252. (Depth None gives 0.8430 here vs. 0.8428 in Phase 3 because this notebook labels
+a probability of exactly 0.5 as phishing; scikit-learn's `predict` labels it legitimate.)
+
+| Validation, cut-off 0.5 | All 18 features | Without `is_https` |
+|---|---|---|
+| Precision | 0.8779 | 0.8737 |
+| Recall | 0.8192 | 0.8059 |
+| F1 | 0.8475 | 0.8384 |
+| FPR | 14.55% (179) | 14.88% (183) |
+| FPR, legitimate homepages | 13.33% | 12.08% |
+| FPR, legitimate inner pages | 14.85% | 15.56% |
+| Recall, phishing bare domain | 75.65% | 74.09% |
+| Recall, phishing with path | 82.80% | 81.49% |
+
+| Lowest cut-off for target FPR | All 18: cut-off, recall | Without `is_https`: cut-off, recall |
+|---|---|---|
+| 1%, validation (12 FP of 1,230) | 0.8442, 40.42% | 0.8833, 27.05% |
+| 1%, OOF (47 FP of 4,744) | 0.9080, 34.34% | 0.9108, 32.32% |
+| 5%, validation (61 FP of 1,230) | 0.6810, 64.54% | 0.6781, 64.86% |
+| 5%, OOF (237 FP of 4,744) | 0.7293, 63.34% | 0.7372, 61.47% |
+
+What this says: removing `is_https` lowers validation F1 by 0.009 and recall by 1.3
+points at cut-off 0.5. At 5% FPR, recall is 0.3 points higher on the validation split
+and 1.9 points lower out-of-fold. At 1% FPR the validation split shows a large drop
+(40.42% to 27.05%), but OOF shows only 2 points (34.34% to 32.32%); with 12 false
+positives behind the validation figure, the OOF figure is more trustworthy. So the model
+does not depend on `is_https` as much as the Phase 3 importance ranking suggested;
+other features carry most of the same signal. **The shipped model is unchanged** (all
+18 features).
+
 ## Phase 3: dataset and baseline model, version 2 (measured 2026-12-22)
 
 **Setup:** dataset version 2 (`docs/dataset.md`): 6,000 legitimate and 6,000 phishing
@@ -150,7 +285,7 @@ phishing URL 45, path 11, host 22.
 
 ### Export to JSON
 
-`ml/model/model.json` (the final all-features model), read back with a pure-Python
+`ml/model/model.json` (the final all-features model; moved to `extension/model/model.json` in Phase 4), read back with a pure-Python
 version of the tree-walking loop planned for `model.js`, and compared with
 scikit-learn's `predict_proba` on the 2,210 test URLs:
 
