@@ -106,7 +106,21 @@ Python 3.13.1, Chrome 159.0.8154.113, 12 processors, Semgrep for Windows (not WS
 | Python tests | 391 passed, 2 skipped, 90.43 s |
 | Extension tests | 148 passed, 0 failed, 1 skipped. The four hostile-page banner tests pass in Chrome on Windows |
 | "Download report (HTML)" in Chrome | works |
-| `tests/measure_protect.js` | **not measured yet**: it stopped after its first line, see below |
+| `tests/measure_protect.js` | first try: no output after its first line, see below. After the fix: 89 s, see the next table |
+
+What Protect adds to a page there (30 rounds; middle value, in brackets the value that 95% stay below):
+
+| Page | Page load without | with | Main thread work without | with | JavaScript added | Memory added |
+|---|---|---|---|---|---|---|
+| Small, no password field | 14.2 ms (25.0) | 28.1 ms (39.0) | 27.4 ms (38.1) | 32.4 ms (44.5) | 1.3 ms | 0.3 MB |
+| 5,000 links, no password field | 48.9 ms (150.5) | 131.7 ms (171.5) | 125.0 ms (181.2) | 125.7 ms (174.1) | 1.3 ms | 0.3 MB |
+| Small login page | 33.6 ms (55.2) | 39.7 ms (73.3) | 31.4 ms (62.2) | 54.5 ms (122.4) | 3.5 ms | 0.6 MB |
+| Login page with 5,000 links | 87.6 ms (153.2) | 156.9 ms (208.7) | 126.1 ms (194.1) | 171.8 ms (238.3) | 26.0 ms | 0.9 MB |
+
+Loading the model took 91.5 ms, scoring one address 0.091 ms (average of 1,000), and the service worker used 4.6 MB of
+JavaScript memory. These are close to the Linux numbers.
+
+Audit, first run:
 
 | Project | Files | Unpacked | Total time | Code scan |
 |---|---|---|---|---|
@@ -120,13 +134,23 @@ Python 3.13.1, Chrome 159.0.8154.113, 12 processors, Semgrep for Windows (not WS
 | At the size limit | 220 | 199.31 MB | 165.0 s | **could not run: stopped after 120 s** |
 
 All five ZIPs that are one step over a limit were refused in under 0.5 s. 0 files were left behind everywhere.
-**Memory on Windows: not measured.** The script could not do that yet; now it can.
 
-**The total is much longer than the scan limit.** The 120 seconds are only for Semgrep itself. At least 34 s (1,000 files),
-101 s (2,000 files), 130 s (5,000 files) and 45 s (size limit) were spent in other steps. The script did not
-measure the steps apart, so **which step it is, is not known yet**. The script now prints them. On Linux the
-other steps take 0.6 s together for 5,000 files. The extra time grows with the number of files, which would fit
-antivirus software checking every new file, but that is a guess until it is measured.
+**Second run, with the time of each step and memory** (same PC, after the script was improved):
+
+| Project | Total | Unpack | Read and convert files | Semgrep | Delete | Other steps | Memory | Code scan |
+|---|---|---|---|---|---|---|---|---|
+| 100 files of 5 KB | 13.2 s | 0.1 s | 5.3 s | 7.6 s | 0.0 s | 0.1 s | 887 MB | done |
+| 2,000 files of 5 KB | 179.7 s | 4.2 s | **104.6 s** | 69.7 s | 0.9 s | 0.2 s | 879 MB | done |
+
+The service without work used 47 MB. "At the file limit" was still running when these numbers were sent, so it has
+no row. Dependency checks were not selected. Memory shared by several programs is counted more than once on Windows.
+
+- **The extra time is in "read and convert files".** This step opens every unpacked file once to check its
+  text encoding, before Semgrep starts, so it does not count for the 120 seconds. It took about 52 ms per file. On Linux
+  it takes 0.1 s for 5,000 files. Reading 5 KB cannot take that long by itself. Antivirus software that checks each new file
+  when it is first opened would explain it, but this was not tested.
+- **The times vary a lot on Windows.** The same 2,000 files were stopped after 120 s in the first run and finished in
+  69.7 s in the second. 100 files took 29.0 s and then 13.2 s. So a project of this size can get either result.
 
 **Why 5,000 tiny files finished and 2,000 bigger ones did not:** the time of Semgrep depends mostly on how much real code
 there is, not on the number of files or bytes. Measured on Linux with one Semgrep process (as on Windows),
@@ -150,7 +174,8 @@ them a typical small project has few files. The user's real project had 8. The l
 
 **The Protect script that did not go on:** it waited for an answer from the extension's service worker without a
 time limit. If Chrome stops the worker at that moment, no answer ever comes. This was reproduced on Linux by stopping the
-worker on purpose. That it is also what happened on Windows is likely but not confirmed. The script now
+worker on purpose. That it is also what happened on Windows is likely but not confirmed: the improved script
+ran there without needing a second attempt. The script now
 notices a stopped worker and tries again, waits at most 30 s for any answer, shows each step, and closes
 its browsers and deletes their profiles, also after an error and after Ctrl+C. A normal run took 79 s on Linux.
 
