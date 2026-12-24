@@ -131,11 +131,14 @@ is different from the Windows one, so paste it again.
 
 1. Reload the extension at `chrome://extensions`. Its ID must be
    `ipmojdmegnfcjeockkbapkogkoefbjja`.
-2. Open this address and paste the token:
+2. Click the BrowseShield AI icon and then "Check your own project (Audit)", or open this
+   address. Paste the token:
 
 ```
 chrome-extension://ipmojdmegnfcjeockkbapkogkoefbjja/report/upload.html
 ```
+
+The report stays in that tab only. Use "Download report (HTML)" to keep it.
 
 The token is kept in the file `.browseshield/audit_token` in your user folder. To get a
 new one, delete that file and start the service again.

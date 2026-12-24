@@ -67,16 +67,22 @@
     <h2 id="result-title"></h2>
     <p id="result-message"></p>
     <ul id="result-details"></ul>
-    <details id="skipped" class="hidden">
-      <summary id="skipped-title"></summary>
-      <ul id="skipped-files"></ul>
-    </details>
-    <details id="raw" class="hidden">
-      <summary>Findings as JSON (the report page comes in the next version)</summary>
-      <pre id="raw-json"></pre>
-    </details>
+  </section>
+
+  <section id="report" class="report hidden" aria-label="Report">
+    <div class="save">
+      <button id="download" type="button">Download report (HTML)</button>
+      <p class="note">The file always holds all listed findings, with file names and masked code
+        lines from your project, so share it with care. This page does not save the report:
+        it is gone when you reload or close this tab.</p>
+      <p id="download-problem" class="note" role="alert"></p>
+    </div>
+    <div id="report-body"></div>
   </section>
 </main>
+<script src="report.js"></script>
+<script src="report_view.js"></script>
+<script src="report_file.js"></script>
 <script src="upload.js"></script>
 </body>
 </html>

@@ -37,6 +37,7 @@ import shutil
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import uvicorn
@@ -45,11 +46,12 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from starlette.requests import ClientDisconnect
 
+from scanners import npm_audit, pip_audit_scan
 from scanners.findings import finish
 from scanners.npm_audit import scan_npm
 from scanners.pip_audit_scan import scan_pip
 from scanners.run_tool import TEMP_PREFIX, LeftoverError, delete_folder
-from scanners.semgrep_scan import scan_code
+from scanners.semgrep_scan import rule_set, scan_code
 from zip_validator import Limits, ZipRejected, extract_zip
 
 HOST = "127.0.0.1"
@@ -150,9 +152,10 @@ def scan(project, work, online):
         findings += found
         checks.append(check)
     if not online:
-        checks.append({"name": "Dependencies (npm audit, pip-audit)", "status": "not_requested",
-                       "message": "Not checked, because the online check was not selected.", "details": []})
-    return {"checks": checks, **finish(findings)}
+        checks += [tool.check("not_requested", "Not checked, because the online check was not selected.")
+                   for tool in (npm_audit, pip_audit_scan)]
+    return {"scanned_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "rule_set": rule_set(),
+            "checks": checks, **finish(findings)}
 
 
 def accepted(zip_bytes, result, report):

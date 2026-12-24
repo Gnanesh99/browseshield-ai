@@ -13,6 +13,8 @@ import socket
 import sys
 import threading
 import time
+from datetime import datetime, timedelta, timezone
+from importlib.metadata import version
 
 import pytest
 import uvicorn
@@ -94,7 +96,12 @@ def test_good_zip(client):
     assert response.status == 200
     assert result["status"] == "accepted"
     assert "cannot find every vulnerability" in result["message"]
-    assert [check["status"] for check in result["checks"]] == ["completed", "not_requested"]
+    assert [check["status"] for check in result["checks"]] == ["completed", "not_requested", "not_requested"]
+    assert [check["name"] for check in result["checks"][1:]] == ["npm packages (npm audit)",
+                                                                 "Python packages (pip-audit)"]
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(result["scanned_at"])
+    assert timedelta(0) <= age < timedelta(minutes=1)
+    assert result["rule_set"]["name"] == "BrowseShield local rules"
     assert (result["files_extracted"], result["entries_total"]) == (1, 3)
     assert result["skipped_files"] == ["logo.png"]
     assert result["skipped_folders"] == {"node_modules": 1}
@@ -301,6 +308,7 @@ def test_real_scan_answers_with_masked_findings(start, caplog):
     assert response.status == 200
     assert sorted((f["file"], f["line"], f["category"]) for f in result["findings"]) == [
         (".env", 1, "secrets"), ("app.js", 1, "secrets"), ("app.js", 2, "sql")]
+    assert (result["checks"][0]["tool"], result["checks"][0]["tool_version"]) == ("Semgrep", version("semgrep"))
     assert CANARY not in text
     assert CANARY not in caplog.text
     assert client.leftovers() == []

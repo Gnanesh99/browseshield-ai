@@ -11,7 +11,7 @@ import re
 
 from .findings import Finding, shorten
 from .rule_texts import RULES
-from .run_tool import find_tool, run_tool
+from .run_tool import find_tool, run_tool, tool_version
 
 SECONDS = 60
 MAX_ROUNDS = 5
@@ -24,8 +24,9 @@ _VERSION = re.compile(r"v?(?:\d+!)?\d+(?:\.\d+)*(?:(?:a|b|rc)\d+)?(?:\.post\d+)?
 _NAME_ONLY = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(?:[<>=!~;].*)?$")
 
 
-def check(status, message, details=()):
-    return {"name": "Python packages (pip-audit)", "status": status, "message": message, "details": list(details)}
+def check(status, message, details=(), version=None):
+    return {"name": "Python packages (pip-audit)", "status": status, "message": message, "details": list(details),
+            "tool": "pip-audit", "tool_version": version}
 
 
 def normalize(name):
@@ -118,24 +119,25 @@ def scan_pip(project, work):
     if not found:
         return [], check("could_not_run", "Cannot audit: no package has an exact version (==).", limit(details))
 
+    version = tool_version(tool, work)
     answers = audit(tool, {(package, version) for _, _, package, version in found}, work)
     if isinstance(answers, str):
-        return [], check("could_not_run", f"Cannot audit: {answers}.", limit(details))
+        return [], check("could_not_run", f"Cannot audit: {answers}.", limit(details), version)
 
     rule_id = "pip-vulnerable-dependency"
     text = RULES[rule_id]
     findings = []
-    for file, line, package, version in found:
-        answer = answers[(package, version)]
+    for file, line, package, pinned in found:
+        answer = answers[(package, pinned)]
         if answer is None:
-            details.append(f"{file} line {line}: cannot audit, {package} {version} is not on PyPI")
+            details.append(f"{file} line {line}: cannot audit, {package} {pinned} is not on PyPI")
         elif answer[0]:
             ids, fixes = answer
-            evidence = f"{package} {version}: {', '.join(ids)}" + (f" (fixed in {', '.join(fixes)})" if fixes else "")
+            evidence = f"{package} {pinned}: {', '.join(ids)}" + (f" (fixed in {', '.join(fixes)})" if fixes else "")
             findings.append(Finding(rule_id, text.name, text.category, text.severity, text.confidence, file, line,
                                     shorten(evidence), text.impact, text.fix, [SEVERITY_NOTE]))
     message = f"{len(answers)} packages looked up. Packages that these need, but that are not listed, are not checked."
-    return findings, check("incomplete" if details else "completed", message, limit(details))
+    return findings, check("incomplete" if details else "completed", message, limit(details), version)
 
 
 def limit(details):

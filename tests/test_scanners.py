@@ -232,6 +232,27 @@ def test_measured_windows_limit_is_right(scan, monkeypatch, extra, status):
     assert check["status"] == status
 
 
+def test_no_files_is_not_a_finished_check(scan):
+    findings, check = scan({".semgrepignore": "*"})
+    assert (findings, check["status"]) == ([], "nothing_to_check")
+
+
+def test_rule_set_fingerprint(tmp_path, monkeypatch):
+    real = semgrep_scan.rule_set()
+    assert real["rules"] == len([rule for rule in semgrep_scan.RULES.values() if rule.category != "dependencies"])
+    monkeypatch.setattr(semgrep_scan, "RULES_FOLDER", tmp_path)
+    prints = []
+    for content in (b"rules:\n- id: a\n", b"rules:\r\n- id: a\r\n", b"rules:\n- id: b\n"):
+        (tmp_path / "a.yaml").write_bytes(content)
+        prints.append(semgrep_scan.rule_set()["fingerprint"])
+    assert prints[0] == prints[1] != prints[2]   # Windows line ends are the same rules
+
+
+def test_tool_version(tmp_path):
+    assert run_tool_module.tool_version(sys.executable, tmp_path) == sys.version.split()[0]
+    assert run_tool_module.tool_version("no-such-tool", tmp_path) is None
+
+
 # --- npm ------------------------------------------------------------------------------------
 
 LOCK = {"lockfileVersion": 3, "packages": {

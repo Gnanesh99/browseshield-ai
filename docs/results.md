@@ -2,6 +2,60 @@
 
 Only measured numbers are written here. Each section says when and how they were measured.
 
+## Phase 8: security report (measured 2026-12-24)
+
+| Check | Result |
+|---|---|
+| All Python tests on Linux | 197 passed, 3 skipped (1 needs internet, 2 are for Windows only) |
+| The online test, run separately against the real registries | 1 passed |
+| Extension tests (`node --test tests/*.test.js`) | 140 passed, 0 failed, 1 skipped (needs local-only data) |
+
+The extension tests use a small stand-in for the page, because a browser test library is
+not in the PRD. So the pages were also run once in a real browser:
+
+### Pages with the content security policy and Trusted Types on
+
+Chromium 159.0.8154.112 on the Linux VM, with the real extension and the real service. This
+was a one-time check; its script is not part of the project.
+
+| Part | Result |
+|---|---|
+| Popup page | works: risk level, model score and page rules shown; the Audit link opens the upload page |
+| Upload page | works: a normal scan, an online scan, and two refused ZIPs |
+| Report | works: 41 findings of the two sample apps and two hostile files, in the right order; each severity filter showed as many findings as its count |
+| Download | works: one HTML file with the same 41 findings, and the same finding text as the page |
+| Policy errors on our pages and in the downloaded file | 0 |
+| `innerHTML` tried on the upload page | blocked by Trusted Types |
+| Requests to another local port and to a website | blocked by the policy |
+| A script added to the downloaded file | blocked by the file's own policy |
+| Extension storage after the scans | only the service token |
+| After reloading the tab | the report is gone |
+
+**One problem was found and fixed:** the first version of the download code built a style
+element in the page, and the policy blocked it with an error message. The file itself was
+correct. The code no longer does this, and the check was repeated.
+
+**Hostile text:** HTML tags in a ZIP name, a file name, a finding name and a code line, and a
+text-reversing character in a ZIP name. All were shown as plain text on the page and in the
+file, no script ran, and the reversing character was shown as `[U+202E]`. The service
+refuses `<` and `>` in file names, so for that case the test put the names into the
+service's answer. A failed code scan was also put into the answer: the headline was "No
+result: nothing could be checked".
+
+**Not measured:** the popup was opened as a page in a tab, with the test telling it which
+tab to look at, because the test could not open it from the toolbar icon. The report has
+not been checked on Windows yet.
+
+### Limitations of the report
+
+1. It shows at most 500 findings, and 50 per rule. The counts include the ones not shown.
+2. The downloaded file holds file names and code lines. Secrets are masked by patterns, so
+   one in an unusual form could still show. Look at the file before sharing it.
+3. Some normal characters are also shown as codes, for example the joiners in some emoji
+   and scripts, because they are invisible.
+4. The versions of Semgrep and pip-audit are what the tools report. If a check does not
+   finish, the report says that the version is not known.
+
 ## Phase 7: scanners and findings (measured 2026-12-24)
 
 Measured on the Linux cloud VM (4 cores) with Python 3.13.18, semgrep 1.190.0, pip-audit
