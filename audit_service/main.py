@@ -48,6 +48,7 @@ from starlette.requests import ClientDisconnect
 from scanners.findings import finish
 from scanners.npm_audit import scan_npm
 from scanners.pip_audit_scan import scan_pip
+from scanners.run_tool import TEMP_PREFIX, LeftoverError, delete_folder
 from scanners.semgrep_scan import scan_code
 from zip_validator import Limits, ZipRejected, extract_zip
 
@@ -56,7 +57,6 @@ PORT = 8765
 # The ID comes from the public "key" in extension/manifest.json.
 EXTENSION_ORIGIN = "chrome-extension://ipmojdmegnfcjeockkbapkogkoefbjja"
 TOKEN_FILE = Path.home() / ".browseshield" / "audit_token"
-TEMP_PREFIX = "browseshield-audit-"
 STALE_SECONDS = 60 * 60
 LIMITS_TEXT = ("These checks cannot find every vulnerability. A result without findings is not a guarantee "
                "that the project has no security problems.")
@@ -82,16 +82,6 @@ def load_token(path=TOKEN_FILE):
 
 
 # --- Temporary folders ----------------------------------------------------------
-
-def delete_folder(folder):
-    """Delete a folder. Return False if it is still there."""
-    for wait in (0, 0.2, 1):   # Windows antivirus can hold a new file for a moment
-        time.sleep(wait)
-        shutil.rmtree(folder, ignore_errors=True)
-        if not os.path.lexists(folder):
-            return True
-    return False
-
 
 def delete_stale_folders(temp_root):
     """Remove folders left behind if the service was killed during an upload."""
@@ -203,7 +193,7 @@ def create_app(token, limits=Limits(), temp_root=None, origin=EXTENSION_ORIGIN, 
     async def upload(request: Request):
         if not busy.acquire(blocking=False):
             return refuse(409, "busy", "Another upload is still being checked. Try again in a moment.")
-        folder = None
+        folder, leftover = None, False
         try:
             folder = Path(tempfile.mkdtemp(prefix=TEMP_PREFIX, dir=temp_root))
             response = await check_upload(request, folder)
@@ -216,14 +206,17 @@ def create_app(token, limits=Limits(), temp_root=None, origin=EXTENSION_ORIGIN, 
         except ClientDisconnect:
             log.info("Upload cancelled")
             response = refuse(400, "cancelled", "The upload was cancelled.")
+        except LeftoverError:
+            leftover = True   # a scanner's own temporary folder
         except Exception as error:
             # Only the type: the text of an error can quote what was uploaded.
             log.error("Upload failed: %s", type(error).__name__)
             response = refuse(500, "internal_error", "The service could not check this ZIP.")
         finally:
-            deleted = folder is None or delete_folder(folder)
+            if folder is not None and not delete_folder(folder):
+                leftover = True
             busy.release()
-        if not deleted:
+        if leftover:
             log.error("The temporary folder could not be deleted")
             return refuse(500, "cleanup_failed", "The temporary copy of your project could not be deleted. "
                           f"Delete folders starting with {TEMP_PREFIX} in your temporary folder.")

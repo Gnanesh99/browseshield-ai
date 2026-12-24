@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 import pytest
@@ -23,7 +24,8 @@ from sample_apps import APPS, FAKE, compare, write_app  # noqa: E402
 from scanners import npm_audit, pip_audit_scan, semgrep_scan  # noqa: E402
 from scanners.findings import Finding, finish, mask_secrets, secret_evidence  # noqa: E402
 from scanners.rule_texts import RULES  # noqa: E402
-from scanners.run_tool import ToolResult, run_tool  # noqa: E402
+from scanners import run_tool as run_tool_module  # noqa: E402
+from scanners.run_tool import LeftoverError, ToolResult, run_tool  # noqa: E402
 
 online = pytest.mark.skipif(os.environ.get("BROWSESHIELD_ONLINE_TESTS") != "1", reason="needs internet")
 SECRET = FAKE["GENERIC_KEY"]
@@ -166,12 +168,68 @@ def test_tools_do_not_get_the_users_variables(tmp_path, monkeypatch):
     monkeypatch.setenv("NPM_TOKEN", SECRET)
     monkeypatch.setenv("npm_config_registry", "https://evil.example")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example")
-    show = [sys.executable, "-c", "import os; print(dict(os.environ))"]
+    show = [sys.executable, "-c", "import json, os; print(json.dumps(dict(os.environ)))"]
     offline, with_net = (run_tool(show, tmp_path, 20, online=flag).output for flag in (False, True))
+    users_temp = tempfile.gettempdir()
     for output in (offline, with_net):
         assert SECRET not in output and "evil.example" not in output
-        assert str(tmp_path / "home") in output
+        seen = json.loads(output)
+        for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"):
+            assert seen[name] == str(tmp_path / "home")
+        for name in ("TEMP", "TMP", "TMPDIR"):
+            assert pathlib.Path(seen[name]).parent == pathlib.Path(users_temp)
+            assert not os.path.exists(seen[name])   # the tool's own folder, deleted after the run
     assert "proxy.example" not in offline and "proxy.example" in with_net
+
+
+@pytest.mark.parametrize("code, seconds, status", [("pass", 20, "ok"), ("import time; time.sleep(30)", 2, "timeout")])
+def test_the_tools_temporary_folder_is_deleted(tmp_path, monkeypatch, code, seconds, status):
+    system_temp = tmp_path / "t"
+    system_temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(system_temp))
+    write = "import os, pathlib; pathlib.Path(os.environ['TEMP'], 'copy.txt').write_text('x'); "
+    assert run_tool([sys.executable, "-c", write + code], tmp_path, seconds).status == status
+    assert list(system_temp.iterdir()) == []
+
+
+def test_a_tool_folder_that_stays_is_an_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(run_tool_module, "delete_folder", lambda folder: False)
+    with pytest.raises(LeftoverError):
+        run_tool([sys.executable, "-c", "pass"], tmp_path, 20)
+
+
+def test_too_long_temporary_path_is_explained(scan, monkeypatch, tmp_path):
+    long_temp = tmp_path / ("t" * 60)
+    long_temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(long_temp))
+    original = semgrep_scan.run_tool
+    monkeypatch.setattr(semgrep_scan, "run_tool", lambda *args, **options: original(
+        *args, **{**options, "max_temp_bytes": semgrep_scan.MAX_WINDOWS_TEMP_BYTES}))
+    findings, check = scan({"a.js": "eval(x)\n"})
+    assert (findings, check["status"]) == ([], "could_not_run")
+    assert "too long for Semgrep on Windows" in check["message"]
+    assert list(long_temp.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a limit of Semgrep on Windows")
+@pytest.mark.parametrize("extra, status", [(0, "completed"), (1, "could_not_run")])
+def test_measured_windows_limit_is_right(scan, monkeypatch, extra, status):
+    # Exactly 79 characters must really work. One more is refused by us, not by Semgrep.
+    name = "browseshield-audit-xxxxxxxx"
+    length = semgrep_scan.MAX_WINDOWS_TEMP_BYTES + extra - len(name) - 1
+    base = pathlib.Path(tempfile.gettempdir())
+    padding = length - len(str(base)) - 1
+    if padding < 1:
+        pytest.skip("the temporary folder of this computer is already this long")
+    folder = base / ("t" * padding)
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    try:
+        _, check = scan({"a.js": "eval(x)\n"})
+    finally:
+        shutil.rmtree(folder)
+    assert check["status"] == status
 
 
 # --- npm ------------------------------------------------------------------------------------

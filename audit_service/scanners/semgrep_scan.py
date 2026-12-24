@@ -18,6 +18,9 @@ RULE_SECONDS = 10          # per rule and file
 MAX_FILE_BYTES = 1_000_000
 MAX_MEMORY_MB = 2_000
 MAX_LISTED_FILES = 50
+# On Windows, Semgrep makes a socket file in its temporary folder, and Windows limits the
+# path of such a file. Measured with Semgrep 1.190.0: 79 works, 80 fails.
+MAX_WINDOWS_TEMP_BYTES = 79
 
 
 def command(semgrep, project):
@@ -59,17 +62,21 @@ def scan_code(project, work):
     use_own_ignore_file(project)
     result = run_tool(command(semgrep, project), work, TOTAL_SECONDS,
                       extra_env={"SEMGREP_SETTINGS_FILE": str(work / "semgrep-settings.yml"),
-                                 "SEMGREP_SEND_METRICS": "off"})
+                                 "SEMGREP_SEND_METRICS": "off"},
+                      max_temp_bytes=MAX_WINDOWS_TEMP_BYTES if os.name == "nt" else None)
+    if result.status == "long_temp":
+        return [], check("could_not_run", "The path of the temporary folder is too long for Semgrep on Windows. Set "
+                         "the TEMP and TMP variables to a short folder, such as C:\\Temp, and restart the service.")
     if result.status == "timeout":
         return [], check("could_not_run", f"The code scan was stopped after {TOTAL_SECONDS} seconds.")
     try:
         data = json.loads(result.output)
         results, errors, scanned = data["results"], data["errors"], data["paths"]["scanned"]
     except (ValueError, KeyError, TypeError):
-        return [], check("could_not_run", "The code scan did not finish.")
+        return [], check("could_not_run", f"The code scan did not finish (Semgrep exit code {result.code}).")
     # An error without a file is about the scan itself, such as a rule that did not load.
     if result.status != "ok" or result.code != 0 or any(not e.get("path") for e in errors):
-        return [], check("could_not_run", "The code scan did not finish.")
+        return [], check("could_not_run", f"The code scan did not finish (Semgrep exit code {result.code}).")
 
     def relative(path):
         return Path(os.path.relpath(work / path, project)).as_posix()

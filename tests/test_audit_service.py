@@ -23,7 +23,6 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import main as service  # noqa: E402  (audit_service/main.py)
 from test_zip_validator import make_zip, patch_headers, special  # noqa: E402
-from zip_validator import Limits  # noqa: E402
 
 TOKEN = "test-token"
 MB = 1024 * 1024
@@ -41,7 +40,7 @@ class Client:
         return {name: value for name, value in headers.items() if value is not None}
 
     def send(self, body=GOOD, method="POST", path="/audit/upload", chunked=False, **changes):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=150)
         connection.request(method, path, body=iter([body]) if chunked else body,
                            headers=self.headers(**changes), encode_chunked=chunked)
         response = connection.getresponse()
@@ -110,7 +109,9 @@ def test_good_zip(client):
     (make_zip([(f"{i}.js", "") for i in range(5_001)]), "too_many_files"),
     (b"not a zip", "not_a_zip"),
     (b"", "not_a_zip"),
-])
+], ids=["traversal", "absolute", "symlink", "bomb", "too_many_files", "not_a_zip", "empty"])
+# The ids matter: pytest puts them in an environment variable, and without them it would
+# use the whole ZIP, which is too long for Windows.
 def test_bad_zip_is_rejected_and_deleted(client, body, code):
     response, text = client.send(body)
     assert response.status == 422
@@ -165,6 +166,16 @@ def test_failed_delete_is_reported(client, monkeypatch):
     monkeypatch.setattr(service, "delete_folder", lambda folder: False)
     response, text = client.send()
     assert (response.status, json.loads(text)["code"]) == (500, "cleanup_failed")
+
+
+def test_leftover_of_a_scanner_is_reported(client, monkeypatch):
+    def scan_code(project, work):
+        raise service.LeftoverError
+
+    monkeypatch.setattr(service, "scan_code", scan_code)
+    response, text = client.send()
+    assert (response.status, json.loads(text)["code"]) == (500, "cleanup_failed")
+    assert client.leftovers() == []
 
 
 def test_old_leftovers_are_deleted_at_start(tmp_path, start):

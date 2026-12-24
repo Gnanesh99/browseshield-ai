@@ -5,7 +5,7 @@ Only measured numbers are written here. Each section says when and how they were
 ## Phase 7: scanners and findings (measured 2026-12-24)
 
 Measured on the Linux cloud VM (4 cores) with Python 3.13.18, semgrep 1.190.0, pip-audit
-2.10.1, Node.js 22.24.0 and npm 10.9.9. **Not yet run on Windows or WSL** (see below).
+2.10.1, Node.js 22.24.0 and npm 10.9.9. For Windows, see "Windows results" below.
 
 | Check | Result |
 |---|---|
@@ -82,16 +82,51 @@ These answers come from live databases and will change over time.
 | Semgrep scan with local rules, all system calls traced | 0 connection attempts | a test repeats the scan with no network at all |
 | `semgrep --validate` | tries to contact semgrep.dev | never used |
 
-### Not tested on Windows
+### Windows results
 
-The service, the scanners and the README steps were only run on Linux. Not tested:
-- whether Semgrep's native Windows version (a beta) runs our rules with the same results,
-  and how long it takes without parallel scanning
-- whether stopping a tool after its time limit also stops the programs it started
-  (`taskkill` is used on Windows, a different way than on Linux)
-- whether the temporary folder is always deleted while antivirus software reads new files
-- starting npm through `node.exe` and `npm-cli.js`
-- the WSL steps, and whether Chrome on Windows reaches the service inside WSL
+**Measured by the user on native Windows (Python 3.13.1, Semgrep's native beta), before
+the fixes below:**
+
+| Check | Result |
+|---|---|
+| Sample apps (`tests/sample_apps.py`) | same as Linux: 45 planted, 37 found, 8 missed, 1 false flag in the clean app |
+| `pytest` (190 tests) | 178 passed, 9 failed, 2 skipped, and 1 test with 2 errors |
+
+**Causes.** The user's output was cut off after the first failures. The same 9 failures, 2
+errors and 2 skips were then reproduced on Linux with the Windows versions of Python
+3.13.1 and Semgrep 1.190.0 under Wine 9.0, using folders with the same path lengths.
+
+| Tests | Cause | Kind |
+|---|---|---|
+| 8 failures: every test that needs a finished Semgrep scan (3 sample apps, hidden files, unchecked files, line ends, known secret, real scan through the service) | On Windows, Semgrep makes a socket file in its temporary folder, and the path of such a file has a small limit. Measured: a folder path of 79 characters works, 80 fails. We gave Semgrep a folder deep inside our own: 93 characters or more in the tests | **Product problem** |
+| 1 failure: tools do not get the user's variables | The test searched for a path in printed text, where Windows backslashes are doubled. The variables themselves were right | Test problem |
+| 2 errors, both from 1 test: too many files | pytest puts the test name in an environment variable, and the name held a whole ZIP. Windows allows 32,767 characters | Test problem |
+
+**The product problem in practice:** the service used a 71-character folder on the user's
+PC, so it was below the limit there. A Windows user name 9 characters longer would have
+reached 80, and every code scan would have ended with "could not run". It would not have
+been shown as a clean result.
+
+**Fixes:** each tool now gets its own temporary folder directly in the system's one (61
+characters on the user's PC), and it is always deleted. If the path is still too long, the
+answer says so and how to fix it. No test was removed, skipped or made less strict; 7
+were added, one of them for the exact limit (it runs on Windows only).
+
+**After the fixes** (197 tests):
+
+| Where | Result |
+|---|---|
+| Linux | 194 passed, 3 skipped (1 needs internet, 2 are for Windows only) |
+| Windows Python and Semgrep under Wine: scanner and service tests (98) | 96 passed, 2 skipped (1 needs internet, 1 needs Linux) |
+| Windows Python under Wine: ZIP tests (55, not changed) | 55 passed |
+| The user's Windows PC | **not measured yet** |
+
+Wine is not Windows. It has no support for this kind of socket file, so a small stand-in
+was used for it; the length limit itself is in Semgrep's own program and was not changed.
+
+**Still not tested on Windows:** npm audit and pip-audit against the real registries, an
+upload from Chrome, deleting folders while antivirus software reads them, scan times, and
+the WSL steps.
 
 ### Limitations
 

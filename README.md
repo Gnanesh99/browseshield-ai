@@ -56,6 +56,17 @@ npm.cmd --version
 
 Then go to "Open the page" below.
 
+If the page says that the path of the temporary folder is too long, use a shorter one in the
+same PowerShell window, then start the service again there:
+
+```powershell
+New-Item -ItemType Directory -Force C:\Temp
+```
+
+```powershell
+$env:TEMP = "C:\Temp"; $env:TMP = "C:\Temp"
+```
+
 ### B. WSL (Ubuntu)
 
 Stop the Windows service first: both use port 8765.
