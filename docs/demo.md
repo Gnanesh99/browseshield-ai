@@ -12,7 +12,7 @@
 | 6 ZIP upload | Local service, ZIP checks, consent, deletion | |
 | 7 Scanners | Semgrep rules, npm audit, pip-audit, masked secrets | 8 of 45 planted problems are not found |
 | 8 Report | Sorted report, filters, download as HTML, link in the popup | |
-| 9 Evaluation | Security review, speed and memory, limitations | See "Not tested" in `docs/limitations.md` |
+| 9 Evaluation | Final score on the test set, security review, speed and memory, limitations | See "Not tested" in `docs/limitations.md` |
 
 **Future ideas, not in this version:** newer training data, more brands, checking frames, more languages in
 Audit, support for `yarn.lock` and `poetry.lock`, a progress display for long scans, making Audit on native Windows as fast

@@ -2,6 +2,53 @@
 
 Only measured numbers are written here. Each section says when and how they were measured.
 
+## Phase 9: final score on the held-out test set (measured once, 2026-12-24)
+
+`ml/notebooks/final_test_evaluation.ipynb` scored the test set **one time** with the finished extension code (the
+committed `model.json`, `features.js`, `model.js`, `brand.js` and `scorer.js`). The notebook was committed before the run. The
+numbers are written down as they came out, and nothing in the model, cut-offs or rules was changed afterwards.
+
+**What it measures:** 2,210 addresses (1,256 legitimate, 954 phishing) from sites that were not used for training.
+Only signals from the address count: the model, the brand look-alike check and the IP address rule. The data has
+no pages, so password fields, forms and page text could not count. No address in it has an IP number as host.
+
+| | False-positive rate | Recall | Precision | Accuracy |
+|---|---|---|---|---|
+| **Flagged: Suspicious or High Risk** | **2.15%** (27 of 1,256) | **43.29%** (413 of 954) | 93.86% | 74.30% |
+| High Risk only | 0% (0 of 1,256) | 5.14% (49 of 954) | 100% | 59.05% |
+| Model alone, cut-off 0.908 | 1.11% (14) | 38.26% (365) | 96.31% | 72.71% |
+| Model alone, cut-off 0.5 (Phase 3) | 12.34% (155) | 82.91% (791) | 83.62% | 85.61% |
+
+| Group | Addresses | No significant threat detected | Suspicious | High Risk | Flagged |
+|---|---|---|---|---|---|
+| Legitimate homepages | 245 | 240 | 5 | 0 | 2.04% |
+| Legitimate inner pages | 1,011 | 989 | 22 | 0 | 2.18% |
+| Phishing, bare domain | 303 | 134 | 150 | 19 | 55.78% |
+| Phishing, with path | 651 | 407 | 214 | 30 | 37.48% |
+
+**What the numbers say:**
+- **More than half of the phishing addresses (56.71%) are not flagged from the address alone.** "No significant threat detected"
+  really is not a guarantee.
+- **False alarms are about twice as common as on the earlier data** (0.41% on validation, 0.99% out-of-fold). The model alone
+  gives 1.11%, close to the 1% it was tuned for. The other 13 false alarms come from the brand look-alike check,
+  whose list of official sites was tuned on the training data. On new sites it is wrong more often than we measured before.
+- No legitimate address got High Risk.
+- The cut-offs trade recall for few false alarms: at 0.5 the model finds 83% but flags 12% of legitimate addresses.
+
+**Not a completely new test set:** the model alone was already scored on it in Phase 3 (the last row, the same numbers
+again). The levels, cut-offs and brand check had not been scored on it before.
+
+**The data was rebuilt for this run,** because it is not stored in the project. Before scoring, four checks had to pass:
+
+| Check | Result |
+|---|---|
+| All counts of `docs/dataset.md` | same |
+| Model trained again and exported | `model.json` identical, byte for byte |
+| Size of the four test groups | same: 245, 1,011, 303, 651 |
+| The 50 test addresses stored in `tests/fixtures` | all in the test set |
+
+The probabilities of 17 of those 50 addresses differed in the 16th decimal place (rounding). The stored file was kept.
+
 ## Phase 9: security review (2026-12-24)
 
 The whole project was reviewed, not only the last change: once by hand and once by a separate

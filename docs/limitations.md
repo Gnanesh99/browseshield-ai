@@ -5,15 +5,17 @@ What the project cannot do, in one place. Numbers and details are in `docs/resul
 
 ## Protect
 
-1. **It makes mistakes in both directions.** Some legitimate pages are flagged and some phishing pages
-   are not. The measured rates are in `docs/results.md`.
+1. **It makes mistakes in both directions.** On the held-out test set, from the address alone, it flagged 43% of the
+   phishing addresses and missed 57%. It also flagged 2.2% of the legitimate ones. Rules that look at the page can
+   find more, but how much more was not measured on a large data set.
 2. **A page can avoid the rules.** For example, it can draw its own password field instead of using a real
    one, show the brand only in a picture, or build the login form in a frame of another site.
 3. **A page's script can remove or cover the banner.** An extension cannot prevent that. The popup is
    outside the page and still shows the level.
 4. **The banner only appears on pages with a password field.** Other pages show their level only in
    the popup. Frames inside a page are not checked.
-5. **Only 30 brands are known.** Copies of other companies are only found by the address model.
+5. **Only 30 brands are known, and the brand check makes mistakes:** it caused 13 of the 27 false alarms on the test
+   set. Copies of other companies are only found by the address model.
 6. **The model only sees the address.** Phishing on a normal-looking address or on a hacked real site
    can look harmless to it.
 7. **The training data is narrow:** one phishing source (OpenPhish), and legitimate pages only from popular sites.
