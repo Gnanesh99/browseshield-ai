@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "BrowseShield AI",
   "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApYHANxCPfePtTbmwaRBS5ww9X9CsTh5TKtet5zjmX5eSoUMiE9GuPImaBgH2/x5Ayeor5wEz0n6Z79wRNA0fEtQMx7hBYzIDwZVWQ9ImOhdgU4x15dp3dc+9owHcQ4RR61uFCqtfHLiy57nuhtMOJX0L19uz79I/AZ5iGxDZtmmFozyHYwex/PSRYyDjhQwnYhlrmhqOSH085nZJbvRbMQCzfeXLmWYM0ksSU3RxrFRAMFqEgL3q64XuD2KfYp3gXViXEyN7nvVvCaVOdB6S4afKLrf93h4ZjGg1Bl6GbUzIcj2aOCC/+vkXTKv6Vrh8SQ9qe5qLkldInvhsRp2QbwIDAQAB",
   "description": "Labels pages with a risk level and scans your own project for security issues.",
   "background": {
     "service_worker": "background.js"
@@ -17,5 +18,6 @@
     "default_title": "BrowseShield AI",
     "default_popup": "popup/popup.html"
   },
-  "permissions": ["activeTab"]
+  "permissions": ["activeTab"],
+  "host_permissions": ["http://127.0.0.1:8765/*"]
 }

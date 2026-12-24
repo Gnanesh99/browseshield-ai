@@ -2,6 +2,58 @@
 
 Only measured numbers are written here. Each section says when and how they were measured.
 
+## Phase 6: ZIP upload and extraction (measured 2026-12-24)
+
+No security scanning exists yet, so there are no scan results here.
+
+Measured on the Linux cloud VM with Python 3.13.18, fastapi 0.168.4, uvicorn 0.58.0 and
+headless Chromium. **Not yet run on Windows.**
+
+| Check | Result |
+|---|---|
+| All Python tests (`python -m pytest tests/`) | 132 passed, 88 of them new in this phase |
+| Extension tests (`node --test tests/*.test.js`) | 121 passed, 0 failed, 1 skipped (needs local-only data) |
+
+What the new tests cover:
+- **Rejected ZIPs:** `../` paths, absolute paths, symlinks and special files, a zip bomb
+  (under 20 KB, expands to 10 MB), a bomb that declares a false size, 5,001 files, more
+  than 50,000 entries, an upload of 50 MB + 1 byte, encrypted, damaged and overlapping
+  entries, clashing names. The 200 MB total was tested with a smaller configured limit,
+  not with 200 MB of real data.
+- **Cleanup:** the temporary folder is gone after an accepted, rejected, failed or
+  dropped upload.
+- **Callers:** wrong or missing `Origin`, wrong `Host`, wrong or missing token are
+  refused before the upload is read.
+- **Privacy:** a planted secret never appears in logs or answers, also when the service
+  has an unexpected error.
+- **Network:** the service opened no connections while handling an upload.
+
+Checked in Chromium with the real extension and service:
+
+| Check | Result |
+|---|---|
+| Upload button without / with consent | disabled / enabled |
+| Valid ZIP, and a valid 49 MB ZIP | accepted |
+| `../` ZIP and zip bomb | rejected with the reason |
+| Wrong token, service not running | clear message for each |
+| Another website calling the service, even with the right token | blocked by the browser |
+| Host permission `http://127.0.0.1:8765/*` (narrowed to one port) | port 8765 allowed, port 8766 blocked |
+
+### Limitations
+
+1. **Other programs on the same computer are not kept out.** The `Origin` check and the
+   token stop websites and other extensions. A program already running under the same
+   user account can read the token file (`.browseshield/audit_token` in the user folder)
+   and send any `Origin` it likes, so it can call the service. It could also read the
+   temporary folder during a check.
+2. **A forced stop can leave files behind.** If the service is killed or the computer
+   loses power during a check, the temporary folder stays until the service is next
+   started at least one hour later.
+3. **Deleted means a normal file delete.** The disk is not overwritten.
+4. **Skipped content is not checked:** `node_modules`, `.git`, `venv`, `.venv`, `__pycache__`,
+   `dist` and `build` at any depth, and file types not on the allowed list. A project
+   that keeps its own source in a folder called `build` or `dist` is not covered there.
+
 ## Phase 5: risk levels, reasons and on-page warning (measured 2026-12-24)
 
 ### Brand look-alike check: tuning on the training split
