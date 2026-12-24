@@ -31,14 +31,18 @@ What the project cannot do, in one place. Numbers and details are in `docs/resul
 3. **Only JavaScript, TypeScript and Python are understood.** `node_modules`, `venv`, `dist`, `build` and similar
    folders are skipped, and so are unknown file types.
 4. **Big projects may not be scanned.** The code scan stops after 120 seconds, and files over 1 MB are
-   not checked. The report says so.
-5. **Dependencies:** only packages in `package-lock.json` or `npm-shrinkwrap.json`, and exact `==` versions in
+   not checked. The report says so. What counts is the amount of code: on native Windows 4.75 MB of made-up code
+   was scanned, but 9.49 MB was not; on Linux 9.49 MB took 53 seconds.
+   Real projects are usually small, because `node_modules`, `venv`, `.venv` and `.git` are skipped.
+5. **Native Windows is slow.** 100 small files took 29 seconds in total (Linux: 5), and 5,000 took more than 4 minutes.
+   The 120 seconds only cover Semgrep, so the whole check can take much longer. The page shows no progress meanwhile.
+6. **Dependencies:** only packages in `package-lock.json` or `npm-shrinkwrap.json`, and exact `==` versions in
    requirements files. Only known, published advisories are found.
-6. **The online check sends package names and versions** to npmjs.org and pypi.org, also private names.
+7. **The online check sends package names and versions** to npmjs.org and pypi.org, also private names.
    It only runs when you tick the box.
-7. **Masking uses patterns.** A secret in an unusual form can still be visible in a code line of the
+8. **Masking uses patterns.** A secret in an unusual form can still be visible in a code line of the
    report. Look through a report before you share it.
-8. **Text encodings:** UTF-8 and UTF-16 with a byte order mark are read. Other files are named in the report as not checked.
+9. **Text encodings:** UTF-8 and UTF-16 with a byte order mark are read. Other files are named in the report as not checked.
 
 ## The local service
 
@@ -50,6 +54,6 @@ What the project cannot do, in one place. Numbers and details are in `docs/resul
 
 ## Not tested
 
-- Windows: npm audit with a real project, the report download, speed and memory.
+- Windows: npm audit with a real project, memory, the time that Protect adds to a page, and the WSL steps.
 - Browsers other than Chrome and Chromium.
 - People: nobody has checked if users understand the warning or follow it.

@@ -15,7 +15,8 @@
 | 9 Evaluation | Security review, speed and memory, limitations | See "Not tested" in `docs/limitations.md` |
 
 **Future ideas, not in this version:** newer training data, more brands, checking frames, more languages in
-Audit, support for `yarn.lock` and `poetry.lock`, scanning big projects in parts. The PRD also leaves out deep
+Audit, support for `yarn.lock` and `poetry.lock`, a progress display for long scans, making Audit on native Windows as fast
+as on Linux or making the WSL way easier, scanning big projects in parts. The PRD also leaves out deep
 learning, email, other browsers and GitHub integration.
 
 ## Demo (about 5 minutes)

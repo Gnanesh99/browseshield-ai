@@ -43,8 +43,8 @@ A review can miss problems. This is not a guarantee.
 
 ## Phase 9: speed, memory and cleanup (measured 2026-12-24)
 
-Measured on the Linux VM (4 processors, 16 GB). **Not measured on Windows yet.** The scripts are
-in `tests/`, so the same can be measured there (see the README).
+The first tables are from the Linux VM (4 processors, 16 GB). Windows follows below. The scripts
+are in `tests/`.
 
 ### What Protect adds to a page
 
@@ -96,6 +96,63 @@ without findings.
 | Zip bomb (20 MB in 0.02 MB) | refused: `ratio_too_high` | under 0.05 s |
 
 **Cleanup:** after every upload in both tables, 0 files or folders were left in the temporary folder.
+
+### On the user's Windows PC (native Windows, measured by the user 2026-12-24)
+
+Python 3.13.1, Chrome 159.0.8154.113, 12 processors, Semgrep for Windows (not WSL).
+
+| Check | Result |
+|---|---|
+| Python tests | 391 passed, 2 skipped, 90.43 s |
+| Extension tests | 148 passed, 0 failed, 1 skipped. The four hostile-page banner tests pass in Chrome on Windows |
+| "Download report (HTML)" in Chrome | works |
+| `tests/measure_protect.js` | **not measured yet**: it stopped after its first line, see below |
+
+| Project | Files | Unpacked | Total time | Code scan |
+|---|---|---|---|---|
+| Sample app `express_react` | 8 | under 0.01 MB | 4.9 s | done, 20 findings |
+| Sample app `flask_django` | 7 | under 0.01 MB | 3.6 s | done, 17 findings |
+| Sample app `clean` | 7 | under 0.01 MB | 3.4 s | done, 1 finding |
+| 100 files of 5 KB | 100 | 0.47 MB | 29.0 s | done |
+| 1,000 files of 5 KB | 1,000 | 4.75 MB | 153.9 s | done |
+| 2,000 files of 5 KB | 2,000 | 9.49 MB | 221.1 s | **could not run: stopped after 120 s** |
+| At the file limit | 5,000 | 2.35 MB | 249.7 s | done |
+| At the size limit | 220 | 199.31 MB | 165.0 s | **could not run: stopped after 120 s** |
+
+All five ZIPs that are one step over a limit were refused in under 0.5 s. 0 files were left behind everywhere.
+**Memory on Windows: not measured.** The script could not do that yet; now it can.
+
+**The total is much longer than the scan limit.** The 120 seconds are only for Semgrep itself. At least 34 s (1,000 files),
+101 s (2,000 files), 130 s (5,000 files) and 45 s (size limit) were spent in other steps. The script did not
+measure the steps apart, so **which step it is, is not known yet**. The script now prints them. On Linux the
+other steps take 0.6 s together for 5,000 files. The extra time grows with the number of files, which would fit
+antivirus software checking every new file, but that is a guess until it is measured.
+
+**Why 5,000 tiny files finished and 2,000 bigger ones did not:** the time of Semgrep depends mostly on how much real code
+there is, not on the number of files or bytes. Measured on Linux with one Semgrep process (as on Windows),
+several measurements at the same time, so only the comparison counts:
+
+| Files | Content | Size | Semgrep |
+|---|---|---|---|
+| 1 | one line | under 0.01 MB | 2.5 s |
+| 5,000 | 100 bytes of code each | 0.26 MB | 9.1 s |
+| 5,000 | 500 bytes of code each | 2.35 MB | 25.4 s |
+| 500 | 5 KB of code each | 2.37 MB | 23.9 s |
+| 50 | 47 KB of code each | 2.24 MB | 32.0 s |
+| 2,000 | 5 KB of code each | 9.49 MB | 90.8 s |
+| 2,000 | 5 KB of **comments** each | 9.79 MB | 9.0 s |
+
+The same amount of code takes about as long in 500 files as in 5,000. The 2,000 files have four times as much code
+as the 5,000 tiny ones. Our made-up files are nothing but short functions, which is a hard case.
+
+**What this means in practice:** `node_modules`, `venv`, `.venv` and `.git` are never unpacked, and without
+them a typical small project has few files. The user's real project had 8. The limits were not changed.
+
+**The Protect script that did not go on:** it waited for an answer from the extension's service worker without a
+time limit. If Chrome stops the worker at that moment, no answer ever comes. This was reproduced on Linux by stopping the
+worker on purpose. That it is also what happened on Windows is likely but not confirmed. The script now
+notices a stopped worker and tries again, waits at most 30 s for any answer, shows each step, and closes
+its browsers and deletes their profiles, also after an error and after Ctrl+C. A normal run took 79 s on Linux.
 
 ## Phase 9: README and demo from a clean copy (2026-12-24)
 
@@ -239,8 +296,8 @@ The policy lets the popup and the service worker connect to the Audit service, b
 has one policy for all of them. Their code does not do so: Protect makes no network calls.
 
 **Measured by the user in Chrome on Windows:** after the fix, the errors on the extensions page
-were cleared and did not come back, and the Audit link in the popup opens the Audit page. **Not
-measured yet on Windows:** the banner on the demo page and `tests/service_worker.test.js`.
+were cleared and did not come back, and the Audit link in the popup opens the Audit page. Later the
+user also ran `tests/service_worker.test.js` there: it passes.
 
 ### Pages with the content security policy on
 
@@ -277,7 +334,7 @@ result: nothing could be checked".
 **Not measured:** the popup was opened as a page in a tab, with the test telling it which
 tab to look at, because the test could not open it from the toolbar icon. The user
 did this in Chrome on Windows, and its Audit link works. A real project was also scanned and its
-report read there (see the section above). The download has not been reported yet.
+report read there (see the section above). The download works there too.
 
 ### Limitations of the report
 
@@ -412,8 +469,7 @@ Wine is not Windows. It has no support for this kind of socket file, so a small 
 was used for it; the length limit itself is in Semgrep's own program and was not changed.
 
 **Still not tested on Windows:** npm audit against the real registry (pip-audit and an upload
-from Chrome worked, see the UTF-16 section above), deleting folders while antivirus software reads them, scan times, and
-the WSL steps.
+from Chrome worked, see the UTF-16 section above), and the WSL steps.
 
 ### Limitations
 

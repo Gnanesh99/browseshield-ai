@@ -1,12 +1,13 @@
 // Starts an installed Chrome or Chromium with the extension, for service_worker.test.js and
 // measure_protect.js. Uses only Node's built-in modules.
 
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
 const WAIT_MS = 15_000;
+const ANSWER_MS = 30_000;   // the longest wait for one answer of the browser
 
 function findBrowser() {
   if (process.env.BROWSESHIELD_CHROME) return process.env.BROWSESHIELD_CHROME;
@@ -49,7 +50,17 @@ class Browser {
     this.waiting.clear();
   }
 
-  receive({ id, result, error }) {
+  receive({ id, result, error, method, params, sessionId }) {
+    // Chrome never answers a question to something that is gone, such as a stopped service worker.
+    // It reports a stopped worker as "crashed".
+    if (method === "Target.detachedFromTarget" || method === "Inspector.targetCrashed") {
+      const gone = sessionId || params.sessionId;
+      for (const [waitingId, caller] of this.waiting) {
+        if (caller.sessionId !== gone) continue;
+        this.waiting.delete(waitingId);
+        caller.reject(new Error(`${caller.method}: the page or worker was stopped before it answered`));
+      }
+    }
     const caller = this.waiting.get(id);
     if (!caller) return;
     this.waiting.delete(id);
@@ -61,7 +72,12 @@ class Browser {
     if (this.problem) return Promise.reject(this.problem);
     return new Promise((resolve, reject) => {
       const id = ++this.lastId;
-      this.waiting.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        this.waiting.delete(id);
+        reject(new Error(`${method}: no answer from the browser after ${ANSWER_MS / 1000} seconds`));
+      }, ANSWER_MS);
+      const done = (finish) => (value) => { clearTimeout(timer); finish(value); };
+      this.waiting.set(id, { resolve: done(resolve), reject: done(reject), method, sessionId });
       this.process.stdio[3].write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
     });
   }
@@ -89,6 +105,15 @@ async function until(look) {
   return undefined;
 }
 
+// Stops the browser and every process it started.
+function stopNow(browser) {
+  if (browser.process.exitCode !== null || !browser.process.pid) return;
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/F", "/T", "/PID", String(browser.process.pid)], { stdio: "ignore" });
+  }
+  browser.process.kill("SIGKILL");
+}
+
 // A browser with a new empty profile. close() also deletes the profile.
 async function startBrowser(options = []) {
   const file = findBrowser();
@@ -97,7 +122,7 @@ async function startBrowser(options = []) {
   const browser = new Browser(file, profile, options);
   browser.close = async () => {
     browser.send("Browser.close").catch(() => {});
-    const timer = setTimeout(() => browser.process.kill(), 5_000);
+    const timer = setTimeout(() => stopNow(browser), 5_000);
     await browser.closed;
     clearTimeout(timer);
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

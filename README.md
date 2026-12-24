@@ -209,13 +209,13 @@ Planted against found problems on the sample apps:
 .\.venv\Scripts\python.exe tests\sample_apps.py
 ```
 
-Scan times (memory is only measured on Linux). Takes several minutes:
+Scan times, the time of each step, and memory. Takes about 3 minutes on Linux and 15 on Windows:
 
 ```powershell
 .\.venv\Scripts\python.exe tests\measure_audit.py
 ```
 
-What Protect adds to a page. Takes a few minutes:
+What Protect adds to a page. Shows its progress. Took 79 seconds on Linux, and stops by itself after 10 minutes at most:
 
 ```powershell
 node tests\measure_protect.js
