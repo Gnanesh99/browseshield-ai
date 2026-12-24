@@ -498,12 +498,17 @@ PASSWORD_INPUT = re.compile(rb"<input[^>]*\btype\s*=\s*[\"']?password", re.IGNOR
 
 def save_capture(kind, url, timestamp, record):
     """Fetch a capture into DEMO_DIR. Returns a row for demo_pages.csv, or None."""
-    body, content_type = fetch_warc_body(record["filename"], int(record["offset"]), int(record["length"]))
-    if body is None:
-        return None
     capture_id = f"{record['filename']}#{record['offset']}:{record['length']}"
     name = hashlib.sha256(capture_id.encode()).hexdigest()[:16] + ".html"
-    (DEMO_DIR / name).write_bytes(body)
+    path, meta = DEMO_DIR / name, DEMO_DIR / (name + ".json")
+    if path.exists() and meta.exists():          # already fetched
+        body, content_type = path.read_bytes(), json.loads(meta.read_text())["content_type"]
+    else:
+        body, content_type = fetch_warc_body(record["filename"], int(record["offset"]), int(record["length"]))
+        if body is None:
+            return None
+        path.write_bytes(body)
+        meta.write_text(json.dumps({"content_type": content_type}))
     return {"kind": kind, "url": url, "cc_timestamp": timestamp, "capture_id": capture_id,
             "content_type": content_type, "file": name,
             "has_password_input": int(bool(PASSWORD_INPUT.search(body)))}
@@ -540,43 +545,68 @@ def make_demo_pages():
     for url, timestamp, record in sorted(candidates, key=lambda x: (x[0], x[1])):
         by_url.setdefault(url, (url, timestamp, record))
     print(f"phishing: {len(caps)} index lines, {len(by_url)} URLs captured after first seen (200, HTML)")
-    phishing = []
+    with_password, without_password = [], []
     for url, timestamp, record in sorted(by_url.values(), key=lambda x: x[0]):
         # The page is opened under the URL it was captured at (it can differ from the
         # feed URL in http/https or "www."); the feed URL is kept as openphish_url.
         row = save_capture("phishing", record["url"], timestamp, record)
-        if row and row["has_password_input"]:
-            row["openphish_url"] = url
-            phishing.append(row)
-    print(f"phishing: {len(phishing)} of them have a password input in the captured HTML")
-    if len(phishing) < DEMO_PER_CLASS:
-        raise SystemExit(f"Only {len(phishing)} phishing captures with a password input: stop and ask.")
-    rows += random.Random(SEED).sample(phishing, DEMO_PER_CLASS)
-
-    # Legitimate: the first 20 Tranco domains (by rank) with a homepage capture.
-    # For each, a login page capture with a password input if one exists, else the homepage.
-    index = ClusterIndex(CC_CLUSTER_IDX)
-    legit = []
-    for rank, domain in read_tranco():
-        if len(legit) == DEMO_PER_CLASS:
-            break
-        home = capture_record(index, cc_key(f"https://{domain}/"))
-        if home is None:
+        if row is None:
             continue
+        row["openphish_url"] = url
+        (with_password if row["has_password_input"] else without_password).append(row)
+    print(f"phishing: {len(with_password)} have a password input in the captured HTML, "
+          f"{len(without_password)} do not")
+    # Only 5 captures have a password input (fewer than 20; decision recorded in
+    # docs/results.md): take all of them, and fill up to 20 with captures without one,
+    # drawn with the seed. One capture per host, so one host cannot fill the list.
+    seen_hosts = set()
+
+    def first_per_host(rows_in):
+        out = []
+        for r in rows_in:
+            host = features.ascii_lower(features.parse_url(r["url"])["host"])
+            if host not in seen_hosts:
+                seen_hosts.add(host)
+                out.append(r)
+        return out
+    picked = first_per_host(with_password)
+    others = first_per_host(random.Random(SEED).sample(without_password, len(without_password)))
+    rows += picked + others[:DEMO_PER_CLASS - len(picked)]
+
+    # Legitimate: walk Tranco by rank, one page per domain. The first 10 domains with a
+    # captured login page give a login page (one with a password input preferred); the
+    # first 10 other domains with a homepage capture give their homepage.
+    index = ClusterIndex(CC_CLUSTER_IDX)
+    half = DEMO_PER_CLASS // 2
+    logins, homes = [], []
+    for rank, domain in read_tranco():
+        if len(logins) == half and len(homes) == half:
+            break
         chosen = None
-        for path in DEMO_LOGIN_PATHS:
-            found = capture_record(index, cc_key(f"https://{domain}{path}"), prefix=True)
-            if found:
-                row = save_capture("legitimate_login", found[1]["url"], found[0], found[1])
-                if row and row["has_password_input"]:
-                    chosen = row
-                    break
-        if chosen is None:
-            chosen = save_capture("legitimate_homepage", home[1]["url"], home[0], home[1])
+        if len(logins) < half:
+            found_logins = []
+            for path in DEMO_LOGIN_PATHS:
+                found = capture_record(index, cc_key(f"https://{domain}{path}"), prefix=True)
+                if found:
+                    row = save_capture("legitimate_login", found[1]["url"], found[0], found[1])
+                    if row:
+                        found_logins.append(row)
+                        if row["has_password_input"]:
+                            break
+            if found_logins:
+                with_pw = [r for r in found_logins if r["has_password_input"]]
+                chosen = (with_pw or found_logins)[0]
+                logins.append(chosen)
+        if chosen is None and len(homes) < half:
+            home = capture_record(index, cc_key(f"https://{domain}/"))
+            if home:
+                chosen = save_capture("legitimate_homepage", home[1]["url"], home[0], home[1])
+                if chosen:
+                    homes.append(chosen)
         if chosen:
             chosen["tranco_rank"] = rank
-            legit.append(chosen)
         time.sleep(CC_DELAY_SECONDS)
+    legit = logins + homes
     rows += legit
     pd.DataFrame(rows).to_csv(DEMO_CSV, index=False)
     print(f"{len(rows)} demo pages -> {DEMO_CSV}")

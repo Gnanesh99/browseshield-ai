@@ -145,3 +145,20 @@ environment and is not part of the repo. Then:
 python ml/build_dataset.py build --chrome-json PATH
 python ml/build_dataset.py parity
 ```
+
+## Phase 5 demonstration pages
+
+`ml/data/demo_pages.csv` (committed) lists 40 pages used only for the Phase 5
+demonstration in docs/results.md: 20 phishing and 20 legitimate, each with its Common
+Crawl CC-MAIN-2026-51 capture id (`WARC file#offset:length`) and capture time. The pages
+are fetched into `ml/data/raw/demo_pages/` and are **not committed**.
+
+- Phishing: OpenPhish URLs first seen 2026-11-01 to 2026-12-14, captured by the crawl
+  after that time (status 200, HTML). All 5 with a password input in the captured HTML,
+  plus 15 others drawn with seed 42, one per host.
+- Legitimate: by Tranco rank, the first 10 domains with a captured login page
+  (`/login`, `/signin`, `/account/login`, `/accounts/login`, `/user/login`, `/auth/login`)
+  and the next 10 with a homepage capture.
+
+Rebuild: `python ml/build_dataset.py phish-captures` then `python ml/build_dataset.py demo-pages`.
+These pages are not part of the training, validation or test data.
