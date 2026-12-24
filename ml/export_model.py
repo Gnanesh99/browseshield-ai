@@ -2,7 +2,7 @@
 
 Run from the repo root after the notebook:  python ml/export_model.py
 
-Format of ml/model/model.json:
+Format of extension/model/model.json:
   feature_names  list of the 18 features, in the order the model expects
   trees          list of trees; each tree has parallel arrays indexed by node id:
                    left[i], right[i]  child node ids (-1 for a leaf)
@@ -26,7 +26,11 @@ sys.path.insert(0, str(ML_DIR))
 import features  # noqa: E402
 
 PROCESSED = ML_DIR / "data" / "processed"
-OUT = ML_DIR / "model" / "model.json"
+REPO = ML_DIR.parent
+OUT = REPO / "extension" / "model" / "model.json"
+PARITY_FIXTURE = REPO / "tests" / "fixtures" / "model_parity.json"
+PARITY_PER_CLASS = 25
+SEED = 42
 
 
 def export_tree(estimator):
@@ -44,7 +48,7 @@ def export_tree(estimator):
 
 
 def predict_from_json(model, x):
-    """Pure-Python version of the loop that model.js will use in Phase 4."""
+    """Pure-Python version of the loop in extension/model.js."""
     total = 0.0
     for tree in model["trees"]:
         node = 0
@@ -81,7 +85,7 @@ def main():
     ours = np.array([predict_from_json(loaded, row) for row in X.to_numpy().tolist()])
     diff = float(np.max(np.abs(sk - ours)))
     labels_differ = int(np.sum((sk >= 0.5) != (ours >= 0.5)))
-    report = {"file": str(OUT.relative_to(ML_DIR.parent)), "bytes": OUT.stat().st_size,
+    report = {"file": str(OUT.relative_to(REPO)), "bytes": OUT.stat().st_size,
               "n_trees": model["n_trees"], "total_nodes": sum(len(t["left"]) for t in model["trees"]),
               "test_urls_checked": len(X), "max_abs_probability_diff": diff,
               "labels_that_differ_at_0.5": labels_differ}
@@ -89,6 +93,29 @@ def main():
     print(json.dumps(report, indent=2))
     if diff > 1e-9 or labels_differ:
         raise SystemExit("EXPORT CHECK FAILED")
+    write_parity_fixture(test, sk)
+    full = [{"url": u, "sklearn_probability": float(v)} for u, v in zip(test["url"], sk)]
+    (PROCESSED / "model_parity_full.json").write_text(
+        json.dumps({"urls": len(full), "cases": full}), encoding="utf-8")
+
+
+def write_parity_fixture(test, sk):
+    """50 test URLs (25 per class) with their features and scikit-learn's probability.
+
+    Committed, so tests/model.test.js can check model.js without the gitignored data.
+    These URLs are used only to compare JavaScript with Python, not to measure accuracy.
+    """
+    test = test.assign(sklearn_probability=sk)
+    sample = pd.concat([test[test["label"] == label].sample(PARITY_PER_CLASS, random_state=SEED)
+                        for label in (0, 1)])
+    cases = [{"url": row["url"], "label": int(row["label"]),
+              "features": {f: int(row[f]) for f in features.FEATURE_NAMES},
+              "sklearn_probability": float(row["sklearn_probability"])}
+             for _, row in sample.iterrows()]
+    fixture = {"description": "Phase 4 parity cases: scikit-learn predict_proba on 50 test URLs.",
+               "model_file": str(OUT.relative_to(REPO)), "cases": cases}
+    PARITY_FIXTURE.write_text(json.dumps(fixture, indent=2) + "\n", encoding="utf-8")
+    print(f"wrote {len(cases)} parity cases to {PARITY_FIXTURE.relative_to(REPO)}")
 
 
 if __name__ == "__main__":

@@ -226,3 +226,27 @@ The features (section 4) are then computed on the returned string.
 both agree. The agreement rate is in `docs/results.md`. One known difference:
 Chromium accepts a space inside a host (it becomes `%20`); `normalize_url`
 rejects it.
+
+## 8. Model file and `model.js` (Phase 4)
+
+`ml/export_model.py` writes `extension/model/model.json` from the trained scikit-learn
+Random Forest:
+
+- `format_version` (1), `feature_names` (the 18 features of section 4, in order),
+  `n_trees`, `max_depth`.
+- `trees`: one object per tree, with parallel arrays indexed by node id:
+  `left`, `right` (child ids, `-1` at a leaf), `feature` (index into `feature_names`,
+  `-1` at a leaf), `threshold`, `p` (probability of phishing at a leaf, `0` elsewhere).
+
+`extension/model.js` `predictProbability(model, features)`:
+
+1. `features` is the object from `extractUrlFeatures(url)`. Its keys must equal
+   `feature_names` in the same order, otherwise it throws.
+2. For each tree, start at node 0. While `left[node] != -1`: go to `left[node]` if
+   `x[feature[node]] <= threshold[node]`, else to `right[node]`.
+3. Return the sum of `p` at the reached leaves divided by the number of trees.
+
+This equals scikit-learn's `predict_proba(X)[:, 1]` (checked in `tests/model.test.js`).
+`loadModel()` reads the file with `fetch(chrome.runtime.getURL("model/model.json"))`, a
+file inside the installed extension, so no network call is made. Only the popup and the
+service worker read it; it is not in `web_accessible_resources`.

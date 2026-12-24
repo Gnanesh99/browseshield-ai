@@ -1,8 +1,10 @@
 // Popup for BrowseShield AI.
-// Phase 2: shows the current tab's URL, its URL features (features.js)
-// and the page rules, which the content script runs when asked.
+// Shows the current tab's URL, the model's raw phishing probability (model.js),
+// the page rules (run by the content script when asked) and the URL features.
+// Phase 4 shows only the raw probability. Labels come in Phase 5.
 
 const URL_UNAVAILABLE = "URL not available for this page";
+const MODEL_UNAVAILABLE = "Model not available";
 const RULES_UNAVAILABLE = "Page rules not available. Reload the page and try again.";
 
 function addRow(table, cells, className) {
@@ -27,6 +29,33 @@ function showFeatures(url) {
     addRow(table, [name, String(value)]);
   }
   showTable("features-status", "features-table", "");
+}
+
+async function showModel(url) {
+  const status = document.getElementById("model-status");
+  try {
+    const loadStart = performance.now();
+    const model = await loadModel();
+    const loadMs = performance.now() - loadStart;
+
+    const features = extractUrlFeatures(url);
+    const predictStart = performance.now();
+    const probability = predictProbability(model, features);
+    const predictMs = performance.now() - predictStart;
+
+    const probabilityElement = document.getElementById("model-probability");
+    probabilityElement.textContent =
+      `Phishing probability (raw model output): ${probability.toFixed(3)}`;
+    probabilityElement.classList.remove("hidden");
+    document.getElementById("model-note").classList.remove("hidden");
+    status.textContent =
+      `Model load ${loadMs.toFixed(1)} ms, prediction ${predictMs.toFixed(2)} ms`;
+    console.log(`BrowseShield AI model load took ${loadMs.toFixed(1)} ms, ` +
+      `prediction took ${predictMs.toFixed(3)} ms, probability ${probability}`);
+  } catch (error) {
+    console.error("BrowseShield AI model error:", error);
+    status.textContent = MODEL_UNAVAILABLE;
+  }
 }
 
 function countsText(counts) {
@@ -63,13 +92,14 @@ async function init() {
   }
   if (!tab || !tab.url) {
     urlElement.textContent = URL_UNAVAILABLE;
+    document.getElementById("model-status").textContent = URL_UNAVAILABLE;
     document.getElementById("features-status").textContent = URL_UNAVAILABLE;
     document.getElementById("rules-status").textContent = URL_UNAVAILABLE;
     return;
   }
   urlElement.textContent = tab.url;
   showFeatures(tab.url);
-  await showRules(tab.id);
+  await Promise.all([showModel(tab.url), showRules(tab.id)]);
 }
 
 init();
