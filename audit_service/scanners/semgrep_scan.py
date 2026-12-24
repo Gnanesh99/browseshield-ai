@@ -10,7 +10,7 @@ import os
 import re
 from pathlib import Path
 
-from .findings import Finding, mask_secrets, secret_evidence, shorten, split_secret
+from .findings import Finding, mask_secrets, secret_evidence, shorten, secret_values
 from .rule_texts import RULES
 from .run_tool import find_tool, run_tool
 from .text_files import CANNOT_DECODE, convert_to_utf8
@@ -129,19 +129,21 @@ def build_findings(results, project, relative):
         matched = sources[name][item["start"]["offset"]:item["end"]["offset"]].decode("utf-8", errors="replace")
         matches.append((rule_id, name, item, matched))
         if RULES[rule_id].category == "secrets":
-            secrets.add(split_secret(matched)[1])
+            secrets |= secret_values(matched)
     # A secret found anywhere is hidden everywhere, also in the evidence of other rules.
     secrets = {value for value in secrets if len(value) >= 4}
 
-    findings = []
+    findings, masked = [], {}   # one masked text per line: a minified file has thousands of findings on one
+    lines = {name: data.decode("utf-8", errors="replace").split("\n") for name, data in sources.items()}
     for rule_id, name, item, matched in matches:
         text = RULES[rule_id]
         line = item["start"]["line"]
         if text.category == "secrets":
             evidence = secret_evidence(matched)
         else:
-            lines = sources[name].decode("utf-8", errors="replace").split("\n")
-            evidence = mask_secrets(lines[line - 1], secrets)
+            if (name, line) not in masked:
+                masked[name, line] = mask_secrets(lines[name][line - 1], secrets)
+            evidence = masked[name, line]
         findings.append(Finding(rule_id, text.name, text.category, text.severity, text.confidence, name, line,
                                 shorten(evidence), text.impact, text.fix))
     return findings

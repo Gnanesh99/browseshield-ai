@@ -132,6 +132,11 @@ python ml/build_dataset.py homepages
 python ml/build_dataset.py candidates
 ```
 
+The data was rebuilt this way on 24 December 2026 for the final test, with the same counts and the same model. Common Crawl
+answered some requests with "403 Request blocked" when they came too fast. **Both Common Crawl steps must end with
+"0 failed"**: one failed request changes the random draws after it. For that rebuild, the two steps ran with a
+longer pause, more retries and a cache, and took about 70 minutes.
+
 The `update-ref` line pins the OpenPhish history to the commit used here. The Tranco
 file from the permanent link is the same list (ID 79Z6X, checked: all 1,000,000 rows
 identical) that was used here as the daily zip.

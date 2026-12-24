@@ -2,11 +2,264 @@
 
 Only measured numbers are written here. Each section says when and how they were measured.
 
+## Phase 9: final score on the held-out test set (measured once, 2026-12-24)
+
+`ml/notebooks/final_test_evaluation.ipynb` scored the test set **one time** with the finished extension code (the
+committed `model.json`, `features.js`, `model.js`, `brand.js` and `scorer.js`). The notebook was committed before the run. The
+numbers are written down as they came out, and nothing in the model, cut-offs or rules was changed afterwards.
+
+**What it measures:** 2,210 addresses (1,256 legitimate, 954 phishing) from sites that were not used for training.
+Only signals from the address count: the model, the brand look-alike check and the IP address rule. The data has
+no pages, so password fields, forms and page text could not count. No address in it has an IP number as host.
+
+| | False-positive rate | Recall | Precision | Accuracy |
+|---|---|---|---|---|
+| **Flagged: Suspicious or High Risk** | **2.15%** (27 of 1,256) | **43.29%** (413 of 954) | 93.86% | 74.30% |
+| High Risk only | 0% (0 of 1,256) | 5.14% (49 of 954) | 100% | 59.05% |
+| Model alone, cut-off 0.908 | 1.11% (14) | 38.26% (365) | 96.31% | 72.71% |
+| Model alone, cut-off 0.5 (Phase 3) | 12.34% (155) | 82.91% (791) | 83.62% | 85.61% |
+
+| Group | Addresses | No significant threat detected | Suspicious | High Risk | Flagged |
+|---|---|---|---|---|---|
+| Legitimate homepages | 245 | 240 | 5 | 0 | 2.04% |
+| Legitimate inner pages | 1,011 | 989 | 22 | 0 | 2.18% |
+| Phishing, bare domain | 303 | 134 | 150 | 19 | 55.78% |
+| Phishing, with path | 651 | 407 | 214 | 30 | 37.48% |
+
+**What the numbers say:**
+- **More than half of the phishing addresses (56.71%) are not flagged from the address alone.** "No significant threat detected"
+  really is not a guarantee.
+- **False alarms are about twice as common as on the earlier data** (0.41% on validation, 0.99% out-of-fold). The model alone
+  gives 1.11%, close to the 1% it was tuned for. The other 13 false alarms come from the brand look-alike check,
+  whose list of official sites was tuned on the training data. On new sites it is wrong more often than we measured before.
+- No legitimate address got High Risk.
+- The cut-offs trade recall for few false alarms: at 0.5 the model finds 83% but flags 12% of legitimate addresses.
+
+**Not a completely new test set:** the model alone was already scored on it in Phase 3 (the last row, the same numbers
+again). The levels, cut-offs and brand check had not been scored on it before.
+
+**The data was rebuilt for this run,** because it is not stored in the project. Before scoring, four checks had to pass:
+
+| Check | Result |
+|---|---|
+| All counts of `docs/dataset.md` | same |
+| Model trained again and exported | `model.json` identical, byte for byte |
+| Size of the four test groups | same: 245, 1,011, 303, 651 |
+| The 50 test addresses stored in `tests/fixtures` | all in the test set |
+
+The probabilities of 17 of those 50 addresses differed in the 16th decimal place (rounding). The stored file was kept.
+
+## Phase 9: security review (2026-12-24)
+
+The whole project was reviewed, not only the last change: once by hand and once by a separate
+Claude agent that could only read the code (started with Claude Code's `/security-review`).
+Each finding was reproduced before it was fixed, except where the table says otherwise. All
+of them were in the code that was already on `main`.
+
+| # | Severity | Finding | Reproduced | Status |
+|---|---|---|---|---|
+| 1 | Medium | Protect: a page with an element that has the banner's id got **no banner** | yes, in Chromium | fixed: the id is gone |
+| 2 | Medium | Protect: the page's CSS could hide the banner | yes, in Chromium | fixed |
+| 3 | Medium | Protect: a form field named like a DOM method (`getAttribute`) stopped the page rules, so there was **no banner** and no risk level | yes, in Chromium | fixed; one failing rule also no longer stops the others |
+| 4 | Medium | Audit: secrets in the code line of **other** findings were shown in 23 of 33 tried forms, such as `login("admin", "...")`, `Authorization: "Basic ..."`, `getenv("API_KEY", "...")` | yes, with made-up secrets | fixed for all 33 and for 9 more forms; see the limit below |
+| 5 | Low | Audit: a secret that was found was not hidden in other findings for `password: str = "..."` and for the password in `mysql://user:...@host` | in the code, then by a test | fixed |
+| 6 | Low | Audit: a token pasted alone on a line of `requirements.txt` was quoted in the report | in the code, then by a test | fixed |
+| 7 | Low | Audit: a comment ending in `\` hid the next package from the check, without a message | in the code, then by a test | fixed: same rule as pip |
+| 8 | Low | Audit: an entry in one lockfile could hide the lockfile of another folder | in the code, then by a test | fixed |
+| 9 | Low | Audit: 5,000 findings on one line took 28.7 s after the scan's own time limit | yes | fixed: 0.04 s |
+| 10 | Info | A program of the same user, or one that takes port 8765 first, can receive the ZIP and the token | in the code | not fixed: a limitation |
+| 11 | Info | A script of the page can remove or cover the banner | in the code | not fixed: cannot be prevented by an extension |
+
+**Limit of number 4:** masking works with patterns. A secret made only of ordinary letters, in a place
+where no word like "password" or "token" comes before it in quotes, can still be shown.
+Because more is hidden now, some harmless text in the code lines is hidden too.
+
+**Checked without a finding:** 19 requests to the running service (wrong, missing and double Host,
+Origin and token, a website's preflight, WebSocket): all wrong ones were refused and none got a CORS header.
+Also read: ZIP extraction, the commands and environment of the tools, temporary folders, logs,
+manifest permissions, content security policy, messages between the parts, the HTML report and `ml/`.
+A review can miss problems. This is not a guarantee.
+
+| Check after the fixes (Linux) | Result |
+|---|---|
+| Python tests | 390 passed, 3 skipped (1 needs internet, 2 are for Windows only) |
+| Extension tests | 148 passed, 1 skipped |
+| The 4 new hostile-page tests on the old extension | 3 fail |
+| `tests/rules_test.html` in Chromium | all rows PASS |
+| Sample apps | same as before: 45 planted, 37 found, 1 false flag |
+
+## Phase 9: speed, memory and cleanup (measured 2026-12-24)
+
+The first tables are from the Linux VM (4 processors, 16 GB). Windows follows below. The scripts
+are in `tests/`.
+
+### What Protect adds to a page
+
+`node tests/measure_protect.js`: Chromium 159.0.8154.112, 30 visits per page and browser, one browser with
+and one without the extension, in turns. All pages are made up and local, so there is no internet delay.
+Middle value; in brackets the value that 95% of the visits stay below.
+
+| Page | Page load without | with | Main thread work without | with | JavaScript added | Memory added |
+|---|---|---|---|---|---|---|
+| Small, no password field | 16.1 ms (21.3) | 21.0 ms (26.4) | 16.4 ms (20.5) | 19.5 ms (24.6) | 1.0 ms | 0.3 MB |
+| 5,000 links, no password field | 57.9 ms (95.1) | 173.8 ms (201.3) | 159.6 ms (212.7) | 169.0 ms (200.0) | 1.4 ms | 0.3 MB |
+| Small login page | 19.3 ms (27.4) | 32.8 ms (40.2) | 18.3 ms (26.5) | 37.2 ms (44.2) | 6.0 ms | 0.6 MB |
+| Login page with 5,000 links | 120.3 ms (136.3) | 217.0 ms (242.5) | 166.2 ms (184.4) | 225.8 ms (249.0) | 40.1 ms | 0.9 MB |
+
+- Loading the model takes 32.7 ms, once each time the service worker wakes up. Scoring one address takes
+  0.023 ms (average of 1,000). The worker uses 4.6 MB of JavaScript memory with the model loaded.
+- **On the large pages the load event comes about 100 ms later**, but the browser does not do that much
+  more work: on the page without a password field it is 9.5 ms. We did not look into why the event moves.
+- "Memory" is JavaScript memory only. What Chrome needs for the extension's own process is not included.
+
+### Scan time and memory of the Audit service
+
+`python tests/measure_audit.py`: the real service, one upload each, no online checks. Memory is the highest
+value of the service and all programs it starts. The made-up projects have ordinary JavaScript
+without findings.
+
+| Project | ZIP | Unpacked | Files | Time | Memory | Code scan |
+|---|---|---|---|---|---|---|
+| Sample app `express_react` | under 0.01 MB | under 0.01 MB | 8 | 2.4 s | 421 MB | done |
+| Sample app `flask_django` | under 0.01 MB | under 0.01 MB | 7 | 2.4 s | 406 MB | done |
+| Sample app `clean` | under 0.01 MB | under 0.01 MB | 7 | 2.3 s | 384 MB | done |
+| 100 files of 5 KB | 0.06 MB | 0.47 MB | 100 | 4.8 s | 403 MB | done |
+| 1,000 files of 5 KB | 0.63 MB | 4.75 MB | 1,000 | 27.4 s | 372 MB | done |
+| 2,000 files of 5 KB | 1.26 MB | 9.49 MB | 2,000 | 53.1 s | 427 MB | done |
+| At the file limit | 1.03 MB | 2.35 MB | 5,000 | 15.4 s | 364 MB | done |
+| At the size limit | 19.60 MB | 199.31 MB | 220 | 120.7 s | 1,819 MB | **could not run: stopped after 120 s** |
+
+- Without work the service uses about 35 MB.
+- **A project can be within the size limit and still be too big for the code scan.** Then the report says that
+  the scan was stopped, with no findings. In this test about 9.5 MB of code took 53 seconds.
+- The online checks were not timed here: they depend on the connection.
+
+| One step over a limit | Answer | Time |
+|---|---|---|
+| ZIP over 50 MB | refused: `zip_too_large` | 0.1 s |
+| 50,001 entries | refused: `too_many_entries` | under 0.05 s |
+| 5,001 files | refused: `too_many_files` | under 0.05 s |
+| Over 200 MB unpacked | refused: `too_much_data` | under 0.05 s |
+| Zip bomb (20 MB in 0.02 MB) | refused: `ratio_too_high` | under 0.05 s |
+
+**Cleanup:** after every upload in both tables, 0 files or folders were left in the temporary folder.
+
+### On the user's Windows PC (native Windows, measured by the user 2026-12-24)
+
+Python 3.13.1, Chrome 159.0.8154.113, 12 processors, Semgrep for Windows (not WSL).
+
+| Check | Result |
+|---|---|
+| Python tests | 391 passed, 2 skipped, 90.43 s |
+| Extension tests | 148 passed, 0 failed, 1 skipped. The four hostile-page banner tests pass in Chrome on Windows |
+| "Download report (HTML)" in Chrome | works |
+| `tests/measure_protect.js` | first try: no output after its first line, see below. After the fix: 89 s, see the next table |
+
+What Protect adds to a page there (30 rounds; middle value, in brackets the value that 95% stay below):
+
+| Page | Page load without | with | Main thread work without | with | JavaScript added | Memory added |
+|---|---|---|---|---|---|---|
+| Small, no password field | 14.2 ms (25.0) | 28.1 ms (39.0) | 27.4 ms (38.1) | 32.4 ms (44.5) | 1.3 ms | 0.3 MB |
+| 5,000 links, no password field | 48.9 ms (150.5) | 131.7 ms (171.5) | 125.0 ms (181.2) | 125.7 ms (174.1) | 1.3 ms | 0.3 MB |
+| Small login page | 33.6 ms (55.2) | 39.7 ms (73.3) | 31.4 ms (62.2) | 54.5 ms (122.4) | 3.5 ms | 0.6 MB |
+| Login page with 5,000 links | 87.6 ms (153.2) | 156.9 ms (208.7) | 126.1 ms (194.1) | 171.8 ms (238.3) | 26.0 ms | 0.9 MB |
+
+Loading the model took 91.5 ms, scoring one address 0.091 ms (average of 1,000), and the service worker used 4.6 MB of
+JavaScript memory. These are close to the Linux numbers.
+
+Audit, first run:
+
+| Project | Files | Unpacked | Total time | Code scan |
+|---|---|---|---|---|
+| Sample app `express_react` | 8 | under 0.01 MB | 4.9 s | done, 20 findings |
+| Sample app `flask_django` | 7 | under 0.01 MB | 3.6 s | done, 17 findings |
+| Sample app `clean` | 7 | under 0.01 MB | 3.4 s | done, 1 finding |
+| 100 files of 5 KB | 100 | 0.47 MB | 29.0 s | done |
+| 1,000 files of 5 KB | 1,000 | 4.75 MB | 153.9 s | done |
+| 2,000 files of 5 KB | 2,000 | 9.49 MB | 221.1 s | **could not run: stopped after 120 s** |
+| At the file limit | 5,000 | 2.35 MB | 249.7 s | done |
+| At the size limit | 220 | 199.31 MB | 165.0 s | **could not run: stopped after 120 s** |
+
+All five ZIPs that are one step over a limit were refused in under 0.5 s. 0 files were left behind everywhere.
+
+**Second run, with the time of each step and memory** (same PC, after the script was improved):
+
+| Project | Total | Unpack | Read and convert files | Semgrep | Delete | Other steps | Memory | Code scan |
+|---|---|---|---|---|---|---|---|---|
+| 100 files of 5 KB | 13.2 s | 0.1 s | 5.3 s | 7.6 s | 0.0 s | 0.1 s | 887 MB | done |
+| 2,000 files of 5 KB | 179.7 s | 4.2 s | **104.6 s** | 69.7 s | 0.9 s | 0.2 s | 879 MB | done |
+| At the file limit (5,000 files of 500 bytes) | 217.9 s | 9.4 s | **116.8 s** | 87.9 s | 2.3 s | 1.4 s | 877 MB | done |
+
+The service without work used 47 MB. 0 files were left behind. Dependency checks were not selected. Memory shared by several programs is counted more than once on Windows.
+
+- **The extra time is in "read and convert files".** This step opens every unpacked file once to check its
+  text encoding, before Semgrep starts, so it does not count for the 120 seconds. It took 23 to 53 ms per file. On Linux
+  it takes 0.1 s for 5,000 files. Reading 5 KB cannot take that long by itself. Antivirus software that checks each new file
+  when it is first opened would explain it, but this was not tested.
+- **The times vary a lot on Windows.** The same 2,000 files were stopped after 120 s in the first run and finished in
+  69.7 s in the second. 100 files took 29.0 s and then 13.2 s. So a project of this size can get either result.
+
+**Why did 5,000 tiny files finish in the first run, and 2,000 bigger ones not?** Two things take time in Semgrep: the amount
+of real code and, on Windows, also the number of files. In the second run both projects finished, and the 5,000 tiny files
+needed **longer** (87.9 s against 69.7 s) with a quarter of the code. Both are near the limit of 120 seconds, and the times vary a lot
+from run to run. So the first result was not a fixed rule.
+
+On Linux the number of files hardly matters. Measured there with one Semgrep process (as on Windows),
+several measurements at the same time, so only the comparison counts:
+
+| Files | Content | Size | Semgrep |
+|---|---|---|---|
+| 1 | one line | under 0.01 MB | 2.5 s |
+| 5,000 | 100 bytes of code each | 0.26 MB | 9.1 s |
+| 5,000 | 500 bytes of code each | 2.35 MB | 25.4 s |
+| 500 | 5 KB of code each | 2.37 MB | 23.9 s |
+| 50 | 47 KB of code each | 2.24 MB | 32.0 s |
+| 2,000 | 5 KB of code each | 9.49 MB | 90.8 s |
+| 2,000 | 5 KB of **comments** each | 9.79 MB | 9.0 s |
+
+On Linux the same amount of code takes about as long in 500 files as in 5,000, and comments cost little. Our made-up files are nothing but short functions, which is a hard case.
+
+**What this means in practice:** `node_modules`, `venv`, `.venv` and `.git` are never unpacked, and without
+them a typical small project has few files. The user's real project had 8. The limits were not changed.
+
+**The Protect script that did not go on:** it waited for an answer from the extension's service worker without a
+time limit. If Chrome stops the worker at that moment, no answer ever comes. This was reproduced on Linux by stopping the
+worker on purpose. That it is also what happened on Windows is likely but not confirmed: the improved script
+ran there without needing a second attempt. The script now
+notices a stopped worker and tries again, waits at most 30 s for any answer, shows each step, and closes
+its browsers and deletes their profiles, also after an error and after Ctrl+C. A normal run took 79 s on Linux.
+
+## Phase 9: README and demo from a clean copy (2026-12-24)
+
+A fresh clone of the project was set up on the Linux VM with the steps of the README, then used for the tests and the demo.
+
+| Check | Result |
+|---|---|
+| Install, and the version of each scanner | works: Semgrep 1.190.0, pip-audit 2.10.1 |
+| Python tests | 390 passed, 3 skipped |
+| Extension tests | 148 passed, 1 skipped |
+| Demo of `docs/demo.md` in Chromium with the real service | works: banner on the fake login page (also in the tests), `express_react` 20 findings, `clean` 1, `express_react` with the online check 21, report downloaded |
+
+The PowerShell commands were **not** run: the VM is Linux. In the demo, the Audit page was opened by its address
+and not from the popup, and Wikipedia could not be opened because the VM has no access to it.
+
+## Phase 9: false alarms in everyday use
+
+For the user to fill in while browsing normally with the extension. One row per page that got
+Suspicious or High Risk although it is a real, legitimate page. **No entries yet.** Also note how many
+pages with a password field were visited in total, or the number of rows says nothing.
+
+| Date | Address (without private parts) | Level | Reasons shown | What the page really is |
+|---|---|---|---|---|
+
+Pages with a password field visited in total: not recorded yet.
+
 ## Bug: files saved as UTF-16 were not read (found and fixed 2026-12-24)
 
-**How it was found:** the user uploaded a real project on Windows. Its `requirements.txt` had
-45 packages with exact versions, but every line was reported as "is an address or not a plain
-package", and the Python check as "Could not run".
+**How it was found:** the user uploaded a real project on Windows. Its `requirements.txt` has
+22 packages with exact versions, but every line was reported as "is an address or not a plain
+package", and the Python check as "Could not run". (An earlier version of this page said 45.
+That number came from the bug itself: the wrongly read file seemed to have 45 lines.)
 
 **Cause:** PowerShell's `pip freeze > requirements.txt` writes UTF-16 with a byte order mark
 (BOM). The service read every file as UTF-8. Our tests only had UTF-8 files, so they missed it.
@@ -45,8 +298,17 @@ secret masked. The sample apps gave the same numbers as before (45 planted, 37 f
 | The new tests for this bug, on the old code | 21 fail |
 
 **Limits that remain:** UTF-16 without a BOM is reported but not checked. In files with an old
-Windows encoding, accents show as `�` in the evidence. **Not measured yet:** the fix on the
-user's PC with the original project.
+Windows encoding, accents show as `�` in the evidence.
+
+**After the fix, measured by the user** (Windows, Chrome, the original project, online box ticked):
+
+| Check | Result |
+|---|---|
+| Code scan | done, 8 files checked |
+| npm | nothing to check, no `package.json` |
+| Python | done, 22 packages looked up; advisories for dnspython 2.8.0, flask 2.3.3 and werkzeug 3.1.8 |
+| Findings | 6: 2 High, 4 Medium |
+| `pytest` | 245 passed, 2 skipped, 75.38 s |
 
 ## Phase 8: security report (measured 2026-12-24)
 
@@ -108,7 +370,9 @@ run.) A test fails if any HTML page of the extension lacks the line or has it to
 The policy lets the popup and the service worker connect to the Audit service, because Chrome
 has one policy for all of them. Their code does not do so: Protect makes no network calls.
 
-**Not measured yet:** the fix and the new test in Chrome on Windows.
+**Measured by the user in Chrome on Windows:** after the fix, the errors on the extensions page
+were cleared and did not come back, and the Audit link in the popup opens the Audit page. Later the
+user also ran `tests/service_worker.test.js` there: it passes.
 
 ### Pages with the content security policy on
 
@@ -143,8 +407,9 @@ service's answer. A failed code scan was also put into the answer: the headline 
 result: nothing could be checked".
 
 **Not measured:** the popup was opened as a page in a tab, with the test telling it which
-tab to look at, because the test could not open it from the toolbar icon. The report has
-not been checked on Windows yet.
+tab to look at, because the test could not open it from the toolbar icon. The user
+did this in Chrome on Windows, and its Audit link works. A real project was also scanned and its
+report read there (see the section above). The download works there too.
 
 ### Limitations of the report
 
@@ -273,14 +538,13 @@ were added, one of them for the exact limit (it runs on Windows only).
 | Linux | 194 passed, 3 skipped (1 needs internet, 2 are for Windows only) |
 | Windows Python and Semgrep under Wine: scanner and service tests (98) | 96 passed, 2 skipped (1 needs internet, 1 needs Linux) |
 | Windows Python under Wine: ZIP tests (55, not changed) | 55 passed |
-| The user's Windows PC | **not measured yet** |
+| The user's Windows PC, measured later with the 247 tests of the UTF-16 fix | 245 passed, 2 skipped |
 
 Wine is not Windows. It has no support for this kind of socket file, so a small stand-in
 was used for it; the length limit itself is in Semgrep's own program and was not changed.
 
-**Still not tested on Windows:** npm audit and pip-audit against the real registries, an
-upload from Chrome, deleting folders while antivirus software reads them, scan times, and
-the WSL steps.
+**Still not tested on Windows:** npm audit against the real registry (pip-audit and an upload
+from Chrome worked, see the UTF-16 section above), and the WSL steps.
 
 ### Limitations
 

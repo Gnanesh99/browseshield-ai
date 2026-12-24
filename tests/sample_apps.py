@@ -2,6 +2,7 @@
 
 Fake secrets are put together here, in pieces, so none appears whole in the repository.
 Run `python tests/sample_apps.py` to print the comparison used in docs/results.md.
+Run `python tests/sample_apps.py --zip FOLDER` to save the apps as ZIP files for the Audit page.
 """
 
 import base64
@@ -10,6 +11,7 @@ import pathlib
 import sys
 import tempfile
 import time
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SAMPLES = ROOT / "tests" / "samples"
@@ -46,6 +48,16 @@ def write_app(app, folder):
         path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def save_zips(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    for app in APPS:
+        path = folder / f"{app}.zip"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, text in app_files(app).items():
+                archive.writestr(name, text)
+        print("Saved", path)
+
+
 def compare(app, findings):
     """Return (expected entries with "result" added, findings that match no entry)."""
     files = app_files(app)
@@ -63,6 +75,8 @@ def compare(app, findings):
 
 
 def main():
+    if "--zip" in sys.argv:
+        return save_zips(pathlib.Path(sys.argv[sys.argv.index("--zip") + 1]))
     from scanners.findings import finish
     from scanners.semgrep_scan import scan_code
     for app in APPS:

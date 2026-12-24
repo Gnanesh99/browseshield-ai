@@ -253,6 +253,71 @@ def test_tool_version(tmp_path):
     assert run_tool_module.tool_version("no-such-tool", tmp_path) is None
 
 
+# Found in the Phase 9 security review: secrets in the evidence of OTHER findings, in forms that
+# no secrets rule matches. VALUE is replaced by a made-up secret.
+HIDDEN_FORMS = [
+    'login("admin", "VALUE")', '{headers: {Authorization: "Basic VALUE"}}', 'get("Bearer VALUE")',
+    '{user: "a", pw: "VALUE"}', '{pass: "VALUE"}', '{passphrase: "VALUE"}', '{auth: "a:VALUE"}', '{pin: "VALUE"}',
+    'get("/x?key=VALUE&u=1")', 'get("/x?password=VALUE&u=1")', 'set("session=VALUE; path=/")',
+    '{password: "ab\\"VALUE"}', '{password: "ab" + "VALUE"}', '{password: `ab${x}VALUE`}', '{passwords: ["aa", "VALUE"]}',
+    'setPassword("VALUE")', 'password === "VALUE"', 'password = x ? "VALUE" : ""', 'password = process.env.PW || "VALUE"',
+    'getenv("API_KEY", "VALUE")', '"password" => "VALUE"', '{client_secret: "VALUE"}', "{'token': 'VALUE'}",
+    """"SELECT * FROM t WHERE pw = 'VALUE' AND id = " + id""", """"UPDATE u SET password = 'VALUE'" + id""",
+    """"CREATE USER a IDENTIFIED BY 'VALUE'" + id""", '"<input type=password value=VALUE>" + x', 'x; // password is VALUE',
+    'os.system("mysql -u root -pVALUE " + db)', 'os.system("sshpass -p VALUE ssh root@" + host)',
+    'os.system("curl -u admin:VALUE https://x/" + p)', 'run("mysql -p" + os.environ.get("DB_PASSWORD", "VALUE"), shell=True)',
+    """execute("ALTER USER app WITH PASSWORD 'VALUE' " + opts)""", 'function login(password: string = "VALUE") {',
+    'f(password=SecretStr("VALUE"))', 'f(password=u"VALUE")', 'f(password="""VALUE""")',
+    'get("https://a:VALUE@h.example/")', 'get("https://a:x@VALUE@h.example/")',
+]
+
+
+@pytest.mark.parametrize("value", ["Zf013c339q", "84736251", "x9" * 15])
+@pytest.mark.parametrize("line", HIDDEN_FORMS)
+def test_secret_forms_that_no_rule_matches_are_masked(line, value):
+    assert value not in mask_secrets(line.replace("VALUE", value))
+
+
+@pytest.mark.parametrize("line", ['login("admin", "VALUE")', 'setPassword("VALUE")', '{passwords: ["aa", "VALUE"]}',
+                                  'password === "VALUE"', 'getenv("API_KEY", "VALUE")', 'get("Bearer VALUE")',
+                                  """"CREATE USER a IDENTIFIED BY 'VALUE'" + id"""])
+@pytest.mark.parametrize("value", ["correcthorse", "zq!fake#pw$"])
+def test_words_and_symbols_are_masked_near_a_secret_name(line, value):
+    assert value not in mask_secrets(line.replace("VALUE", value))
+
+
+@pytest.mark.parametrize("line", [
+    'app.post("/api/v1/users", (req, res) => {', 'db.query("SELECT * FROM users WHERE id = " + id);',
+    'el.innerHTML = "<b>Hello</b>" + name;', "app.run(debug=True)", 'eval("a" + b);', 'origin: "*",',
+    'subprocess.run("ls " + folder, shell=True)', 'fetch("https://api.example.com/v2/items")',
+])
+def test_ordinary_code_stays_readable(line):
+    assert mask_secrets(line) == line
+
+
+def test_thousands_of_findings_on_one_line_are_quick(tmp_path):
+    # Took 28.7 s for 5,000 findings before, after the time limit of the scan itself.
+    count = 20_000
+    (tmp_path / "a.min.js").write_text("eval(x);" * count + "\n")
+    results = [{"check_id": "exec-js-eval", "path": "a.min.js", "start": {"offset": i * 8, "line": 1},
+                "end": {"offset": i * 8 + 7, "line": 1}} for i in range(count)]
+    start = time.monotonic()
+    assert len(semgrep_scan.build_findings(results, tmp_path, str)) == count
+    assert time.monotonic() - start < 10
+
+
+def test_a_comment_does_not_hide_the_next_package():
+    # pip does not continue a comment line, so it would install django 1.0.
+    pins, _ = pip_audit_scan.read_requirements("# pinned versions \\\ndjango==1.0\nflask==\\\n3.0.0\n")
+    assert [(name, version) for _, name, version in pins] == [("django", "1.0"), ("flask", "3.0.0")]
+
+
+def test_a_token_in_requirements_is_not_quoted():
+    token = "gh" + "p_" + "a1B2" * 9
+    _, skipped = pip_audit_scan.read_requirements(token + "\ndjango\n")
+    assert token not in str(skipped) and skipped[1] == (2, "django has no exact version (==)")
+
+
 # --- npm ------------------------------------------------------------------------------------
 
 LOCK = {"lockfileVersion": 3, "packages": {
@@ -304,6 +369,13 @@ def test_npm_never_sees_project_settings(scan, fake_npm):
     assert finding.notes == ["severity from npm"]
     assert check["status"] == "incomplete"   # the package from Git
     assert check["details"] == ["package.json: 1 packages not audited, they do not come from the npm registry"]
+
+
+def test_a_lockfile_cannot_hide_another_one(scan, fake_npm):
+    lock = {**LOCK, "packages": {**LOCK["packages"], "backend": {}}}
+    scan({"package.json": "{}", "package-lock.json": json.dumps(lock),
+          "backend/package.json": "{}", "backend/package-lock.json": json.dumps(LOCK)}, npm_audit.scan_npm)
+    assert len(fake_npm) == 2
 
 
 @pytest.mark.parametrize("files, status, text", [
@@ -549,6 +621,18 @@ def test_masking_keeps_normal_code():
 def test_a_known_secret_is_hidden_in_other_findings(scan):
     findings, _ = scan({"a.js": 'const password = "plainword";\neval("plainword" + x);\n'})
     assert [f.evidence for f in findings if f.category == "execution"] == ['eval("[masked, 9 characters]" + x);']
+
+
+@pytest.mark.parametrize("name, line, other", [
+    ("a.py", 'password: str = "plainword"', 'eval("plainword" + x)'),
+    ("a.py", 'db = "mysql://root:plainword@db/app"', 'os.system("x plainword " + db)'),
+    ("a.properties", "spring:datasource:password=plainword1", 'eval("plainword1" + x)'),
+])
+def test_only_the_value_of_a_secret_is_hidden_in_other_findings(scan, name, line, other):
+    findings, _ = scan({name: line + "\n", "b.py": other + '\nhost: str = eval(y)\n'})
+    evidence = " ".join(f.evidence for f in findings)
+    assert len(findings) >= 2 and "plainword" not in evidence
+    assert "host: str = eval(y)" in evidence   # the type was once taken for the secret
 
 
 def test_secret_evidence_never_has_the_value():
