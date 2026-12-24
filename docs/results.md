@@ -2,6 +2,52 @@
 
 Only measured numbers are written here. Each section says when and how they were measured.
 
+## Bug: files saved as UTF-16 were not read (found and fixed 2026-12-24)
+
+**How it was found:** the user uploaded a real project on Windows. Its `requirements.txt` had
+45 packages with exact versions, but every line was reported as "is an address or not a plain
+package", and the Python check as "Could not run".
+
+**Cause:** PowerShell's `pip freeze > requirements.txt` writes UTF-16 with a byte order mark
+(BOM). The service read every file as UTF-8. Our tests only had UTF-8 files, so they missed it.
+
+**The same cause affected other files, and there it was worse.** Measured before the fix with
+three packages, one npm package and three source files holding 7 planted problems:
+
+| Saved as | requirements.txt | package.json and lockfile | Code scan: found of 7 | Was the gap visible? |
+|---|---|---|---|---|
+| UTF-8, or with Windows line endings | read | read | 7 | no gap |
+| UTF-8 with BOM | read | read | 5: line 1 of `.env` and of the Python file missed | **no: "Done"** |
+| UTF-16 LE or BE with BOM | could not run, wrong reason | could not run, "not readable" | 0 | code files were listed as not checked; **the `.env` file was not** |
+| Windows-1252 with an accent | read | read | 4: all 3 secrets missed | **no: "Done"** |
+
+So a secret in a UTF-16 `.env` file was missed without a message.
+
+**Fix:**
+- One function reads all project files. It takes the encoding from the BOM, else UTF-8.
+- Before the code scan, files in the temporary copy are rewritten as UTF-8 with the same
+  lines, because Semgrep only understands UTF-8. The user's own files are never changed.
+- A file that cannot be decoded (such as UTF-16 without a BOM, or binary data) is named in the
+  report with "the text cannot be decoded (save the file as UTF-8)". The check is then "Partly
+  done" or "Could not run", never "Done".
+- "Address or local path" is now only used for those. Other lines say what is wrong, for
+  example "is not in the form name==version".
+- Files are still only read as text. Nothing in them is run.
+
+**After the fix:** all rows of the table give the same result as UTF-8: 3 packages, 1 lockfile, 7 of
+7 problems. A UTF-16 project with Windows line endings was also sent to the real service with
+the online checks on: all three checks finished, with one finding in each of 4 files and the
+secret masked. The sample apps gave the same numbers as before (45 planted, 37 found, 1 false flag).
+
+| Check (Linux) | Result |
+|---|---|
+| Python tests | 244 passed, 3 skipped (1 needs internet, 2 are for Windows only); 47 of them new |
+| The new tests for this bug, on the old code | 21 fail |
+
+**Limits that remain:** UTF-16 without a BOM is reported but not checked. In files with an old
+Windows encoding, accents show as `�` in the evidence. **Not measured yet:** the fix on the
+user's PC with the original project.
+
 ## Phase 8: security report (measured 2026-12-24)
 
 | Check | Result |

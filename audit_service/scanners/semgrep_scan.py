@@ -13,6 +13,7 @@ from pathlib import Path
 from .findings import Finding, mask_secrets, secret_evidence, shorten, split_secret
 from .rule_texts import RULES
 from .run_tool import find_tool, run_tool
+from .text_files import CANNOT_DECODE, convert_to_utf8
 
 RULES_FOLDER = Path(__file__).resolve().parent.parent / "semgrep_rules"
 TOTAL_SECONDS = 120
@@ -71,6 +72,10 @@ def scan_code(project, work):
     if not semgrep:
         return [], check("could_not_run", "Semgrep is not installed.")
     use_own_ignore_file(project)
+    # Larger files are above Semgrep's limit in any encoding, and are reported below.
+    undecoded = convert_to_utf8(path for path in project.rglob("*")
+                                if path.is_file() and path.stat().st_size <= 2 * MAX_FILE_BYTES + 2)
+    undecoded = {path.relative_to(project).as_posix() for path in undecoded}
     result = run_tool(command(semgrep, project), work, TOTAL_SECONDS,
                       extra_env={"SEMGREP_SETTINGS_FILE": str(work / "semgrep-settings.yml"),
                                  "SEMGREP_SEND_METRICS": "off"},
@@ -103,9 +108,11 @@ def scan_code(project, work):
                 problems.add(name)
 
     findings = build_findings(results, project, relative)
+    problems |= undecoded
     if problems:
+        names = [f"{name}: {CANNOT_DECODE}" if name in undecoded else name for name in problems]
         return findings, check("incomplete", f"{len(problems)} files were not fully checked (too large, too slow, or "
-                               "not readable as code).", list_some(problems), version)
+                               "not readable as text or code).", list_some(names), version)
     checked = len(done - {".semgrepignore"})
     if not checked:
         return findings, check("nothing_to_check", "The ZIP has no files that can be checked.", version=version)
