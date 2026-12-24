@@ -97,6 +97,20 @@ without findings.
 
 **Cleanup:** after every upload in both tables, 0 files or folders were left in the temporary folder.
 
+## Phase 9: README and demo from a clean copy (2026-12-24)
+
+A fresh clone of the project was set up on the Linux VM with the steps of the README, then used for the tests and the demo.
+
+| Check | Result |
+|---|---|
+| Install, and the version of each scanner | works: Semgrep 1.190.0, pip-audit 2.10.1 |
+| Python tests | 390 passed, 3 skipped |
+| Extension tests | 148 passed, 1 skipped |
+| Demo of `docs/demo.md` in Chromium with the real service | works: banner on the fake login page (also in the tests), `express_react` 20 findings, `clean` 1, `express_react` with the online check 21, report downloaded |
+
+The PowerShell commands were **not** run: the VM is Linux. In the demo, the Audit page was opened by its address
+and not from the popup, and Wikipedia could not be opened because the VM has no access to it.
+
 ## Phase 9: false alarms in everyday use
 
 For the user to fill in while browsing normally with the extension. One row per page that got
