@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <!-- Chrome refuses innerHTML on this page. Not in the manifest: there it stops the service worker. -->
+  <meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'; trusted-types 'none'">
   <title>BrowseShield AI</title>
   <link rel="stylesheet" href="popup.css">
 </head>

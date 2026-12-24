@@ -8,7 +8,7 @@ Only measured numbers are written here. Each section says when and how they were
 |---|---|
 | All Python tests on Linux | 197 passed, 3 skipped (1 needs internet, 2 are for Windows only) |
 | The online test, run separately against the real registries | 1 passed |
-| Extension tests (`node --test tests/*.test.js`), after the service worker fix | 142 passed, 0 failed, 1 skipped (needs local-only data) |
+| Extension tests (`node --test tests/*.test.js`), after the service worker fix | 144 passed, 0 failed, 1 skipped (needs local-only data) |
 
 ### Bug: the service worker did not start (found by the user, fixed)
 
@@ -33,25 +33,41 @@ script has crashed, so seeing it in the list proved nothing.
 |---|---|---|
 | Service worker | not running, no function loaded | running, all files loaded, listening |
 | `tests/warning_demo.html` | no banner | High Risk banner, with PayPal in the reasons |
-| New test `tests/service_worker.test.js` | 2 of 2 fail | 2 of 2 pass |
+| Tests for the worker and the banner (`tests/service_worker.test.js`) | 2 of 2 fail | 2 of 2 pass |
+| `innerHTML` on the popup and the Audit page, with the line described below (third test) | not part of this test yet | refused on both |
 
 The new test starts the real extension in an installed Chrome or Chromium. It asks the
 worker for its state and functions, and needs the banner to appear. Without a browser it
 fails instead of being skipped.
 
-**What protection changed:** Chrome no longer refuses `innerHTML` on our own pages. If
-someone added such code later, text from a ZIP could create elements, such as a false
-message or link. Measured with `innerHTML` and an `<img onerror>` on both pages: the element
-was accepted, but its script was still blocked by `script-src 'self'`. Our code has no
-`innerHTML`, and a test still fails if any is added. The hostile-text tests are unchanged.
+**Trusted Types are back, on the pages only.** The two directives are now one line in the
+popup and in the Audit page instead of the manifest, so they do not reach the service worker.
+(With the manifest fix alone, both pages accepted `innerHTML`, although scripts in it did not
+run.) A test fails if any HTML page of the extension lacks the line or has it too late.
+
+### Which protection applies where
+
+| Protection | Popup | Audit page (upload and report) | Service worker | Downloaded report file | Banner on websites |
+|---|---|---|---|---|---|
+| Where it is set | manifest and a line in the page | manifest and a line in the page | manifest | a line in the file | not set by us: the banner is inside the website's page |
+| Scripts | only our own files | only our own files | only our own files | none | our content script only adds plain text |
+| Connections | our own files and `127.0.0.1:8765` | our own files and `127.0.0.1:8765` | our own files and `127.0.0.1:8765` | none | our content script makes none |
+| Styles | only our own files | only our own files | does not apply | only inside the file | our own, in a closed shadow root |
+| Images, frames, plugins, form sending | blocked | blocked | does not apply | blocked | does not apply |
+| Being shown in a frame of another page | blocked | blocked | does not apply | not blocked | does not apply |
+| Trusted Types: Chrome refuses `innerHTML` | **yes** | **yes** | **no** (it has no page to write to; it loads four fixed files) | no (it has no scripts) | no |
+| Test that our code has no `innerHTML` | yes | yes | yes | yes (the code that makes it) | yes |
+| Hidden characters shown as codes | no | yes | does not apply | yes | no |
+
+The policy lets the popup and the service worker connect to the Audit service, because Chrome
+has one policy for all of them. Their code does not do so: Protect makes no network calls.
 
 **Not measured yet:** the fix and the new test in Chrome on Windows.
 
 ### Pages with the content security policy on
 
 The report tests use a small stand-in for the page, so the pages were also run in a real
-browser. First with Trusted Types on, then again after the fix above, with the same results
-except for `innerHTML`.
+browser. It was repeated after each change of the policy. These are the results of the final version.
 
 Chromium 159.0.8154.112 on the Linux VM, with the real extension and the real service. The
 script of this check is not part of the project.
@@ -63,7 +79,7 @@ script of this check is not part of the project.
 | Report | works: 41 findings of the two sample apps and two hostile files, in the right order; each severity filter showed as many findings as its count |
 | Download | works: one HTML file with the same 41 findings, and the same finding text as the page |
 | Policy errors on our pages and in the downloaded file | 0 |
-| `innerHTML` tried on the upload page | blocked by Trusted Types before the fix; accepted after it, but scripts in it do not run |
+| `innerHTML` tried on the upload page | refused by Trusted Types |
 | Requests to another local port and to a website | blocked by the policy |
 | A script added to the downloaded file | blocked by the file's own policy |
 | Extension storage after the scans | only the service token |

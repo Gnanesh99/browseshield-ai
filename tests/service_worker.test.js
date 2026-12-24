@@ -1,4 +1,5 @@
-// Starts the real extension in a real browser and checks that its service worker runs.
+// Starts the real extension in a real browser and checks that its service worker runs, that
+// the warning banner appears, and that Chrome refuses innerHTML on every extension page.
 // Run from the repo root with: node --test tests/service_worker.test.js
 //
 // Uses only Node's built-in modules and an installed Chrome or Chromium, in a new empty
@@ -164,4 +165,29 @@ test("the fake login page gets the High Risk banner", { timeout: 40_000 }, async
   assert.ok(text, "No banner: the service worker did not answer the page.");
   assert.match(text, /BrowseShield AI: High Risk/);
   assert.match(text, /PayPal/);
+});
+
+test("innerHTML is refused on every extension page", { timeout: 40_000 }, async () => {
+  const pages = fs.readdirSync(EXTENSION, { recursive: true }).map(String)
+    .filter((name) => /\.html?$/i.test(name)).map((name) => name.replaceAll("\\", "/"));
+  assert.ok(pages.length >= 2);
+  for (const page of pages) {
+    const url = `chrome-extension://${extensionId}/${page}`;
+    const { targetId } = await browser.send("Target.createTarget", { url });
+    const session = await browser.attach(targetId);
+    const loaded = await until(() => browser.evaluate(session,
+      `location.href === ${JSON.stringify(url)} && document.readyState === "complete"`));
+    assert.ok(loaded, `${page} did not load`);
+    const result = await browser.evaluate(session, `(() => {
+      const node = document.createElement("div");
+      node.textContent = "text still works";
+      try {
+        node.innerHTML = "<b>x</b>";
+        return "accepted";
+      } catch (error) {
+        return error.name + ", " + node.textContent + ", " + node.children.length;
+      }
+    })()`);
+    assert.strictEqual(result, "TypeError, text still works, 0", page);
+  }
 });

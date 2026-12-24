@@ -271,6 +271,21 @@ test("pages have no inline scripts, styles or handlers", () => {
   }
 });
 
+test("every page has the Trusted Types line, before anything is loaded", () => {
+  const line = `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'; ` +
+    `trusted-types 'none'">`;
+  const pages = files.filter((file) => /\.html?$/i.test(file));
+  assert.ok(pages.length >= 2);
+  for (const name of pages) {
+    const html = read(name).replace(/<!--[\s\S]*?-->/g, "");   // a line in a comment does not count
+    const at = html.indexOf(line);
+    assert.ok(at !== -1, `${name} has no Trusted Types line`);
+    assert.ok(at < html.indexOf("</head>"), `${name}: the line must be in <head>`);
+    // The browser applies it only to what comes after it.
+    assert.doesNotMatch(html.slice(0, at), /<script|<link|<style|<body/i, `${name}: the line comes too late`);
+  }
+});
+
 test("only the token is stored", () => {
   for (const name of files.filter((file) => file.endsWith(".js"))) {
     const code = read(name);

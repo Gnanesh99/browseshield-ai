@@ -93,7 +93,8 @@ test("no level text, reason line, note or banner text says safe or secure", () =
 
 test("popup and content script fixed strings do not say safe or secure", () => {
   for (const file of ["extension/popup/popup.html", "extension/popup/popup.js", "extension/content.js"]) {
-    const src = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+    const src = fs.readFileSync(path.join(__dirname, "..", file), "utf8")
+      .replace('http-equiv="Content-Security-Policy"', "");   // a technical name, never shown
     // check quoted strings and HTML text only, not code identifiers
     const strings = src.match(/(["'`])(?:(?!\1)[^\\]|\\.)*\1|>[^<]+</g) || [];
     for (const s of strings) assert.doesNotMatch(s, WORDS, `${file}: ${s}`);
