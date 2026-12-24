@@ -2,6 +2,213 @@
 
 Only measured numbers are written here. Each section says when and how they were measured.
 
+## Phase 5: risk levels, reasons and on-page warning (measured 2026-12-24)
+
+### Brand look-alike check: tuning on the training split
+
+`extension/brand.js` (30 brands; method in docs/features.md section 9). The limits and
+the official-domain lists were set on the **training split only** (3,514 legitimate,
+3,475 phishing URLs).
+
+| Training split | Legitimate URLs where it fires | Phishing URLs where it fires |
+|---|---|---|
+| First version | 18 of 3,514 (0.51%) | 240 of 3,475 (6.91%) |
+| After tuning | 0 of 3,514 | 230 of 3,475 (6.62%) |
+
+The 18 legitimate hits and the changes made for them:
+- 9 Google pages on country domains (`google.us`, `google.ht`, `google.nu`): added to
+  Google's official list. Google has many more country domains than the list holds.
+- 5 pages on `cloud.vast.ai`, `idp.cloud.vwgroup.com` and `login.inform-cloud.io`:
+  "cloud" is one edit from the key `icloud`. `icloud` now gets no edit-distance match.
+- 4 pages on `paypay-bank.co.jp`: **PayPay** (a Japanese payment company) is one letter
+  from PayPal. PayPay's hosts (`paypay.ne.jp`, `paypay-bank.co.jp`, `paypay-card.co.jp`,
+  `paypay-sec.co.jp`) are listed as a different company and never matched to PayPal. A
+  similar clash can exist for other brands and has not been checked beyond this data.
+
+The tuning removed 10 phishing hits as well (240 to 230).
+
+**Validation split** (1,230 legitimate, 1,571 phishing):
+
+| Validation split | Legitimate URLs where it fires | Phishing URLs where it fires |
+|---|---|---|
+| With the training-tuned lists | 4 of 1,230 (0.33%) | 73 of 1,571 (4.65%) |
+| After adding 2 Amazon domains | 0 of 1,230 | 73 of 1,571 (4.65%) |
+
+The 4 validation hits were all on Amazon's own sites: `pear.amazonwebservices.com` and
+three login pages on `*.auth.<region>.amazoncognito.com`. Because these domains belong
+to Amazon, `amazoncognito.com` and `amazonwebservices.com` were added to Amazon's
+official list **after seeing the validation hits**. The second row and the "after" numbers
+below are therefore **slightly optimistic**. Both sets are kept here.
+
+### Combined scoring on validation data (address-based signals only)
+
+`ml/notebooks/risk_evaluation.ipynb` runs the real `brand.js` and `scorer.js` through
+`node`. **The test set is not scored.**
+
+**This measures address-based signals only.** The dataset holds URLs, not page HTML, so
+only the model probability, the brand look-alike address check and the IP host rule can
+be measured. The page signals (password field, cross-site form, hidden iframe, external
+links, brand named on the page) count as not fired. In the extension they can only add
+indicators.
+
+**The IP host rule could not be measured:** the dataset has 0 URLs with an IP host (0 of
+12,000 in either class). It is covered only by unit tests (`tests/scorer.test.js`,
+`tests/rules_test.html`).
+
+Probabilities come from models that did not see the URL's domain, as in Phase 4: the
+validation split (model trained on the training split) and out-of-fold (grouped 5-fold
+over train + validation). Cut-offs: model high 0.908, model medium 0.729. The
+out-of-fold numbers include the training split, where the brand lists were tuned, and
+both cut-offs came from data that includes the validation split, so both views may be
+slightly optimistic.
+
+Level counts:
+
+| | Lists | Legitimate: lowest / Suspicious / High Risk | Phishing: lowest / Suspicious / High Risk |
+|---|---|---|---|
+| Validation split | training-tuned | 1,221 / 5 / 4 (of 1,230) | 1,085 / 438 / 48 (of 1,571) |
+| Validation split | + 2 Amazon domains | 1,225 / 5 / 0 | 1,085 / 438 / 48 |
+| Out-of-fold | training-tuned | 4,693 / 48 / 3 (of 4,744) | 3,089 / 1,788 / 169 (of 5,046) |
+| Out-of-fold | + 2 Amazon domains | 4,697 / 47 / 0 | 3,089 / 1,788 / 169 |
+
+False-positive rate (legitimate URLs flagged) and recall (phishing URLs flagged):
+
+| | Lists | FPR, Suspicious or higher | Recall, Suspicious or higher | FPR, High Risk | Recall, High Risk |
+|---|---|---|---|---|---|
+| Validation, scorer | training-tuned | 0.73% (9) | 30.94% | 0.33% (4) | 3.06% |
+| Validation, scorer | + 2 Amazon domains | 0.41% (5) | 30.94% | 0% (0) | 3.06% |
+| Validation, model alone (p >= 0.908) | | 0.41% (5) | 27.50% | 0% (cannot) | 0% (cannot) |
+| Out-of-fold, scorer | training-tuned | 1.08% (51) | 38.78% | 0.06% (3) | 3.35% |
+| Out-of-fold, scorer | + 2 Amazon domains | 0.99% (47) | 38.78% | 0% (0) | 3.35% |
+| Out-of-fold, model alone | | 0.99% (47) | 34.34% | 0% (cannot) | 0% (cannot) |
+
+By group, Suspicious or higher, with the Amazon domains added (training-tuned lists in
+brackets):
+
+| | Validation | Out-of-fold |
+|---|---|---|
+| FPR, legitimate homepages | 1.67% of 240 (2.08%) | 1.31% of 918 (1.42%) |
+| FPR, legitimate inner pages | 0.10% of 990 (0.40%) | 0.91% of 3,826 (0.99%) |
+| Recall, phishing bare domain | 40.93% of 193 | 53.49% of 860 |
+| Recall, phishing with path | 29.54% of 1,378 | 35.76% of 4,186 |
+
+What this says:
+- From the address alone, the scorer flags about 31% (validation) to 39% (out-of-fold)
+  of phishing URLs while flagging under 1% of legitimate ones. The brand check adds 3.4
+  (validation) and 4.4 (out-of-fold) recall points over the model alone.
+- High Risk from the address alone needs a brand look-alike plus model medium, so it is
+  rare (about 3% of phishing). Most High Risk results need page signals, which this data
+  cannot show.
+- Before the Amazon fix, every legitimate High Risk result came from the brand check
+  firing on Amazon's own login pages. A brand-list gap turns directly into the strongest
+  warning, so the lists matter.
+
+### Demonstration: 40 captured pages (not a benchmark)
+
+**These 40 pages are a demonstration, not a benchmark.** They are too few for rates, and
+the phishing pages are **not a random sample**: Common Crawl only captures pages its
+crawler found and was allowed to fetch, and we kept only captures taken after the URL
+appeared in OpenPhish.
+
+**Source:** Common Crawl CC-MAIN-2026-51 (captures 2026-12-01 to 2026-12-14).
+`python ml/build_dataset.py phish-captures` then `demo-pages`. The list of URLs and
+capture ids (WARC file, offset, length) is committed in `ml/data/demo_pages.csv`. **The
+captured pages themselves are not committed.**
+
+- **Phishing:** 22,912 OpenPhish URLs first seen 2026-11-01 to 2026-12-14 were looked up.
+  The crawl had 226 index entries for them; 122 URLs were captured (status 200, HTML)
+  after they were first seen. **Only 5 of the 122 have a password input in the captured
+  HTML.** Following your decision, the 20 are those 5 plus 15 of the others, drawn with
+  seed 42, one per host.
+- **Legitimate:** walking the Tranco list by rank, the first 10 domains with a captured
+  login page (`/login`, `/signin`, …) and the next 10 with a homepage capture. **None of
+  the 10 login pages has a password input in its captured HTML** either.
+
+**Method:** each saved page was opened in headless Chromium 158 with the unpacked
+extension, under its captured URL. Page JavaScript was turned off for the web page only
+(the extension still ran), every request except the page itself was blocked, and the
+browser used a dead proxy, so nothing reached the internet. The level and reasons were
+read from the popup. The banner was checked on the page. The runner is a Playwright
+script outside the repository (Playwright is not a project dependency).
+
+**Finding: most captured phishing pages build their login form with JavaScript.** Of the
+81 distinct phishing page files saved in the first fetch (some of the 122 URLs share a
+capture), 75 contain scripts, 21 contain a `<form>`, 19 contain the word "password", and
+only 5 have a password input in the HTML. With JavaScript off, the offline run cannot see those forms.
+The same holds for the 10 legitimate login pages. The real extension runs in a live
+browser, where these scripts do run, and it checks again when a password field gets
+focus, so the offline run shows less than the extension would.
+
+**The 15 phishing pages that cannot show the banner** are rows 6 to 20 below. The banner
+is shown only on Suspicious or High Risk pages **with a password field** (PRD P7), and
+these captures have no password input in their HTML. Their login forms, if any, are built
+by JavaScript, which was off. Their level and reasons in the popup are still shown.
+
+| # | Kind | Page (phishing addresses defanged) | Password input in HTML | Model score | Rules fired | Level in popup | Banner |
+|---|---|---|---|---|---|---|---|
+| 1 | Phishing | `hxxps://all-music-spotify-vnzx[.]netlify[.]app/` | yes | 0.982 | password_field | Suspicious | yes |
+| 2 | Phishing | `hxxps://googlesupportt[.]netlify[.]app/` | yes | 0.494 | password_field, brand_lookalike, brand_content | High Risk | yes |
+| 3 | Phishing | `hxxps://moonstream-instagram-com[.]vercel[.]app/` | yes | 0.966 | password_field, brand_lookalike, brand_content | High Risk | yes |
+| 4 | Phishing | `hxxps://outlook-8[.]onrender[.]com/` | yes | 0.766 | password_field, brand_lookalike, brand_content | High Risk | yes |
+| 5 | Phishing | `hxxps://365bet227[.]com/` | yes | 0.964 | password_field | Suspicious | yes |
+| 6 | Phishing | `hxxps://instagram-zeta[.]vercel[.]app/` | no | 0.827 | brand_lookalike, brand_content | High Risk | no |
+| 7 | Phishing | `hxxps://instagram-12[.]blogspot[.]com/` | no | 0.953 | brand_lookalike, brand_content | High Risk | no |
+| 8 | Phishing | `hxxps://boost-coinbase-verify[.]web[.]app/` | no | 0.972 | brand_lookalike, brand_content | High Risk | no |
+| 9 | Phishing | `hxxps://prestamo-santander-cliente[.]vercel[.]app/` | no | 0.982 | hidden_iframe | Suspicious | no |
+| 10 | Phishing | `hxxp://365e06[.]com/` | no | 0.985 | none | Suspicious | no |
+| 11 | Phishing | `hxxps://usps-vmts[.]azurewebsites[.]net/` | no | 0.864 | none | No significant threat detected | no |
+| 12 | Phishing | `hxxps://trezorsuite-app[.]gitbook[.]io/us` | no | 0.944 | none | Suspicious | no |
+| 13 | Phishing | `hxxp://livepackagetracking[.]com/usps-tracking/` | no | 0.953 | none | Suspicious | no |
+| 14 | Phishing | `hxxps://roblox[.]com[.]ss/users/643208279/profile` | no | 0.382 | hidden_iframe, brand_lookalike, brand_content | Suspicious | no |
+| 15 | Phishing | `hxxps://www[.]facebookpage-noreplycenter[.]com/` | no | 0.845 | brand_lookalike | High Risk | no |
+| 16 | Phishing | `hxxps://ledgrr-start-info[.]gitbook[.]io/us` | no | 0.979 | none | Suspicious | no |
+| 17 | Phishing | `hxxps://instagramsupporte[.]vercel[.]app/` | no | 0.559 | brand_lookalike, brand_content | Suspicious | no |
+| 18 | Phishing | `hxxps://facebook-pt[.]blogspot[.]com/` | no | 0.786 | brand_lookalike, brand_content | High Risk | no |
+| 19 | Phishing | `hxxps://facebook-space[.]blogspot[.]com/` | no | 0.864 | brand_lookalike, brand_content | High Risk | no |
+| 20 | Phishing | `hxxps://xfinityloggingin[.]weebly[.]com/` | no | 0.536 | none | No significant threat detected | no |
+| 21 | Legit login | `https://zoom.us/signin` | no | 0.838 | none | No significant threat detected | no |
+| 22 | Legit login | `https://www.roblox.com/login?returnUrl=https%…` | no | 0.146 | hidden_iframe | No significant threat detected | no |
+| 23 | Legit login | `https://t.me/Login` | no | 0.855 | none | No significant threat detected | no |
+| 24 | Legit login | `https://sentry.io/auth/login/` | no | 0.513 | none | No significant threat detected | no |
+| 25 | Legit login | `https://www.dropbox.com/login` | no | 0.485 | none | No significant threat detected | no |
+| 26 | Legit login | `https://www.duckdns.org/login?generateRequest…` | no | 0.377 | form_cross_domain | No significant threat detected | no |
+| 27 | Legit login | `https://archive.org/login/` | no | 0.806 | none | No significant threat detected | no |
+| 28 | Legit login | `https://discord.com/login` | no | 0.822 | none | No significant threat detected | no |
+| 29 | Legit login | `https://www.criteo.com/login/` | no | 0.508 | hidden_iframe | No significant threat detected | no |
+| 30 | Legit login | `https://www.zendesk.com/login/` | no | 0.534 | hidden_iframe | No significant threat detected | no |
+| 31 | Legit homepage | `https://www.cloudflare.com/` | no | 0.167 | none | No significant threat detected | no |
+| 32 | Legit homepage | `https://www.youtube.com/` | no | 0.089 | hidden_iframe | No significant threat detected | no |
+| 33 | Legit homepage | `https://www.apple.com/` | no | 0.040 | none | No significant threat detected | no |
+| 34 | Legit homepage | `https://github.com/` | no | 0.171 | none | No significant threat detected | no |
+| 35 | Legit homepage | `https://www.wikipedia.org/` | no | 0.138 | none | No significant threat detected | no |
+| 36 | Legit homepage | `https://www.bing.com/` | no | 0.023 | none | No significant threat detected | no |
+| 37 | Legit homepage | `https://www.whatsapp.com/` | no | 0.091 | none | Not measured (see below) | no |
+| 38 | Legit homepage | `https://www.icloud.com/` | no | 0.044 | none | No significant threat detected | no |
+| 39 | Legit homepage | `https://wordpress.org/` | no | 0.253 | hidden_iframe | No significant threat detected | no |
+| 40 | Legit homepage | `https://www.adobe.com/` | no | 0.040 | none | No significant threat detected | no |
+
+Summary of what was measured:
+- **Phishing (20):** 9 High Risk, 9 Suspicious, 2 No significant threat detected. All 5
+  pages with a password input showed the banner.
+- **Legitimate (20):** 19 No significant threat detected. 1 not measured: the captured
+  `www.whatsapp.com` page redirects to itself when JavaScript is off, so in the offline
+  run it kept reloading and the popup could not read its rules.
+- **Misses:** rows 11 and 20 copy USPS and Xfinity, which are not in the 30-brand list,
+  and their model scores (0.864, 0.536) are below 0.908.
+- **Flagged by the model score, no brand match:** rows 1, 5, 9, 10, 12, 13 and 16 (row 9
+  also has a hidden iframe). Rows 1, 9, 12, 13 and 16 copy Spotify, Santander, Trezor,
+  USPS and Ledger, which are not in the list.
+- **Legitimate login pages with high model scores:** `zoom.us/signin` (0.838),
+  `t.me/Login` (0.855), `discord.com/login` (0.822) and `archive.org/login/` (0.806) are
+  at model medium. They stay at the lowest level because no rule fired, which is the
+  intended effect of not letting model medium flag a page alone.
+
+Example reason lines (row 3, High Risk):
+"The address uses the name Instagram but is not an official Instagram site." /
+"The page mentions Instagram, but this is not an official Instagram site, and it asks for
+a password." / "The address is very similar to known phishing addresses (model score
+0.97)." / "This page asks for a password."
+
 ## Phase 4: model in the extension (measured 2026-12-24)
 
 ### Parity: `model.js` vs. scikit-learn

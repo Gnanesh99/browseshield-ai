@@ -168,7 +168,9 @@ and the counts behind it. All rules together report their run time in ms.
 | `form_cross_domain` | At least one `<form>` has an http(s) action whose site is not `pageSite`. | `forms`, `cross_domain_forms` | Missing or blank `action` means the same page and is skipped. Actions that fail to resolve, or are not http(s) (`mailto:`, `javascript:`), are skipped. `formaction` on buttons and `<base href>` are not considered. |
 | `hidden_iframe` | At least one `<iframe>` has computed `display: none`, or computed `visibility: hidden`, or `clientWidth <= 1`, or `clientHeight <= 1`. | `iframes`, `hidden_iframes` | `clientWidth`/`clientHeight` leave out the border, so a `width="0" height="0"` iframe with a default border is caught. An iframe inside a hidden parent has client size 0 and is caught. Normal sites often have hidden analytics iframes, so this rule alone is weak. |
 | `ip_host` | The page URL's host is an IP host (3.1). | none | Same test as `host_is_ip`. |
-| `many_external_links` | Among `<a href>` links that resolve to http(s), at least **10** exist and at least **80%** have a site other than `pageSite`. | `http_links`, `external_links` | `href` values starting with `#` (after trimming) are skipped. `mailto:`, `tel:`, `javascript:` and unresolvable links are skipped. 10 and 80% are first values, to be tuned in Phase 5. |
+| `many_external_links` | Among `<a href>` links that resolve to http(s), at least **10** exist and at least **80%** have a site other than `pageSite`. | `http_links`, `external_links` | `href` values starting with `#` (after trimming) are skipped. `mailto:`, `tel:`, `javascript:` and unresolvable links are skipped. 10 and 80% are first values; Phase 5 kept them, because the page rules cannot be measured on the URL-only dataset. |
+| `brand_lookalike` | The page address uses a brand name or a look-alike of it, on a site that is not the brand's (section 9). | `brands_matched`, `lookalike_tokens`, plus `matches` | Address only; also run on dataset URLs in the evaluation. |
+| `brand_content` | A brand is named (whole word, any case) in the page title, the first `<h1>`, or the area around a password field (its `<form>`, or the input's grandparent if there is no form: text, button labels, image `alt`, `aria-label`), and the page's site is not one of that brand's official sites. | `brands_mentioned`, plus `brands` | Each text source is cut at 5,000 characters. A brand named only elsewhere in the body is not counted. |
 
 ## 6. Notes for Phase 3
 
@@ -250,3 +252,79 @@ This equals scikit-learn's `predict_proba(X)[:, 1]` (checked in `tests/model.tes
 `loadModel()` reads the file with `fetch(chrome.runtime.getURL("model/model.json"))`, a
 file inside the installed extension, so no network call is made. Only the popup and the
 service worker read it; it is not in `web_accessible_resources`.
+
+## 9. Brand look-alike check (`brand.js`, Phase 5)
+
+`BRANDS` in `extension/brand.js` lists 30 brands. Each has a display `name`, address
+`keys` (lowercase `a-z0-9`), page-text `mentions`, `official` site domains (as
+`site_domain()` returns them), and optionally `others`: hosts of different companies
+with a similar name (PayPay, Japan, for PayPal), never matched to that brand.
+
+`checkBrandHost(url)`:
+
+1. Take the host (after the last `@`, without the port, lowercased). IP hosts are skipped.
+2. **Tokens:** drop the public suffix (one label, or two for a two-level suffix from 3.2).
+   For each remaining label, the tokens are each `-`-separated part, the label itself,
+   and the label with `-` removed. Tokens shorter than 3 characters are dropped.
+3. **Look-alike spellings of a token:** each character is replaced by every option in
+   `0→o`, `1→l or i`, `3→e`, `4→a`, `5→s`, `7→t`, `8→b`, `!→i or l`, `|→l or i`
+   (every combination, at most 64), then `rn→m` and `vv→w` are applied to each. The token
+   itself is always included.
+4. For each brand whose `official` list does not hold the host's site, and whose
+   `others` does not hold the host or a parent of it, a token matches a key as:
+   - **exact**: the token equals the key;
+   - **lookalike**: a spelling from step 3 equals the key; or, for keys of **6 or more**
+     letters (except `icloud`, one edit from "cloud"), a spelling is within Levenshtein
+     distance **1** of the key (**2** for keys of 10 or more letters);
+   - **contains**: for keys of 6 or more letters, a spelling contains the key.
+   The brand's reported match is its highest kind (lookalike > exact > contains).
+5. `fired` if at least one brand matched.
+
+Keys of 5 letters or fewer (`apple`, `chase`, `adobe`, `yahoo`, `paytm`, `fedex`, `dhl`,
+`hsbc`) only match exactly or after step 3, so words like `apply`, `chose` and `abode`
+do not fire. Steam uses the keys `steampowered` and `steamcommunity`, so `stream` does
+not fire. The limits and lists were tuned on the training split only (docs/results.md).
+
+`findBrandMentions(text, site)` returns the brands with a `mentions` entry found as a
+whole word (not next to `a-z0-9`) in the lowercased text, whose `official` list does not
+hold `site`.
+
+## 10. Risk levels (`scorer.js`, Phase 5)
+
+`scoreRisk(probability, rules)` uses the model probability (or `null` if the model is not
+available) and the rule results. A missing rule counts as not fired.
+
+**Model steps** (cut-offs from the Phase 4 out-of-fold analysis in docs/results.md):
+`model high` = probability >= **0.908** (about 1% FPR); `model medium` = probability >= **0.729**
+(about 5% FPR).
+
+**Strong indicators** (one count each):
+- each brand matched by `brand_lookalike`;
+- `brand_content` with `password_field`;
+- `form_cross_domain` with `password_field`;
+- `ip_host` with `password_field`.
+
+**Weak indicators:** `brand_content`, `form_cross_domain` or `ip_host` without
+`password_field`; `hidden_iframe`; `many_external_links`.
+
+**Levels:**
+- **High Risk** (`high`): at least 1 strong indicator and `model high` or `model medium`, or at least 2 strong indicators.
+- **Suspicious** (`suspicious`): at least 1 strong indicator, or `model high`, or `model medium` with at least 1 weak indicator.
+- **No significant threat detected** (`low`): otherwise.
+
+The model alone can give Suspicious at most. A password field alone is shown as a
+reason line but does not raise the level.
+
+**Reasons:** one fixed line per strong indicator, then one for the model step (if
+reached, or if the model is not available), then one per weak indicator, then "This page
+asks for a password." if `password_field` fired. The popup and the on-page warning always
+add: "This is an automatic estimate, not a guarantee. Check the address before entering
+any details." No fixed text uses "safe" or "secure" (checked in `tests/scorer.test.js`).
+
+**On-page warning (`content.js`, `background.js`):** if the page has a password field, at
+page load or the first time a password field gets focus, the content script runs the page
+rules and sends them to the service worker. The worker computes the model probability
+for the URL Chrome reports for that tab (not a URL from the message), runs
+`scoreRisk`, and answers. For Suspicious or High Risk the content script shows a banner
+(closed shadow root, fixed at the top, up to 3 reasons, the note, a Dismiss button). It
+does not block typing. Each page is scored at most once.
