@@ -441,7 +441,7 @@ def test_pip_audit_gets_only_clean_pins(scan, fake_pip):
     assert {f.severity for f in findings} == {"Medium"}
     assert findings[0].notes == ["severity not provided by pip-audit; check the advisory"]
     assert check["status"] == "incomplete"
-    assert [re.search(r"line (\d+)", detail)[1] for detail in check["details"]] == ["3", "4", "5", "6", "10", "7"]
+    assert [re.search(r"line (\d+)", detail)[1] for detail in check["details"][1:]] == ["4", "5", "6", "7"]
     assert SECRET not in json.dumps(check) and "evil" not in json.dumps(check)
 
 
@@ -454,6 +454,35 @@ def test_pip_audit_gets_only_clean_pins(scan, fake_pip):
 def test_pip_cannot_audit(scan, fake_pip, files, status):
     findings, check = scan(files, pip_audit_scan.scan_pip)
     assert (findings, check["status"], fake_pip) == ([], status, [])
+
+
+@pytest.mark.parametrize("text, status, line", [
+    ("flask\nrequests>=2\nnumpy\n", "could_not_run", "3 packages have no exact version (==): flask, requests, numpy"),
+    ("flask==2.3.3\nrequests\n", "incomplete", "1 package has no exact version (==): requests"),
+    ("Flask>=1\nflask>=2\n", "could_not_run", "1 package has no exact version (==): flask"),
+    ("".join(f"p{n}\n" for n in range(62)), "could_not_run", "62 packages have no exact version (==): "
+     + ", ".join(f"p{n}" for n in range(50)) + ", and 12 more"),
+])
+def test_packages_without_a_version_are_one_line(scan, fake_pip, text, status, line):
+    _, check = scan({"requirements.txt": text}, pip_audit_scan.scan_pip)
+    assert (check["status"], check["details"]) == (status, [f"requirements.txt: {line}"])
+    assert check["how_to_fix"]["command"] == "pip freeze | Out-File -Encoding utf8 requirements.txt"
+
+
+def test_summary_of_versions_masks_tokens_and_keeps_other_reasons(scan, fake_pip):
+    token = "gh" + "p_" + "a1B2" * 9
+    _, check = scan({"requirements.txt": f"-r more.txt\n{token}\ndjango\n", "api/requirements.txt": "flask\n"},
+                    pip_audit_scan.scan_pip)
+    assert token not in json.dumps(check) and check["status"] == "could_not_run"
+    api, own, other = check["details"]
+    assert api == "api/requirements.txt: 1 package has no exact version (==): flask"
+    assert own.startswith("requirements.txt: 2 packages have no exact version (==): ") and own.endswith(", django")
+    assert other == "requirements.txt line 1: cannot audit, refers to another file, folder or address"
+
+
+def test_no_version_help_when_every_version_is_exact(scan, fake_pip):
+    _, check = scan({"requirements.txt": "gone==1.0\n"}, pip_audit_scan.scan_pip)
+    assert check["status"] == "incomplete" and "how_to_fix" not in check
 
 
 @pytest.mark.parametrize("result", [ToolResult("timeout"), ToolResult("ok", 1, ""), ToolResult("failed")])

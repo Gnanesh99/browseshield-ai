@@ -18,6 +18,12 @@ SECONDS = 60
 MAX_ROUNDS = 5
 MAX_LISTED = 50
 SEVERITY_NOTE = "severity not provided by pip-audit; check the advisory"
+NO_VERSION = " has no exact version (==)"
+HOW_TO_FIX = {
+    "text": "In your project's folder, with its own virtual environment active, run this in PowerShell. "
+            "It replaces requirements.txt. Then make a new ZIP.",
+    "command": "pip freeze | Out-File -Encoding utf8 requirements.txt",
+}
 OTHER_FILES = ("pyproject.toml", "pipfile", "pipfile.lock", "poetry.lock", "uv.lock", "setup.py", "setup.cfg")
 
 _PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*={2,3}\s*([^\s;,]+)\s*(?:;.*)?$")
@@ -64,12 +70,20 @@ def read_requirements(text):
         elif _ADDRESS.match(line):
             skipped.append((number, "is an address or a local path, not a package from PyPI"))
         elif name := _NAME_ONLY.match(line):
-            skipped.append((number, f"{mask_token(name[1])} has no exact version (==)"))
+            skipped.append((number, mask_token(name[1]) + NO_VERSION))
         elif "\ufffd" in line:
             skipped.append((number, "has characters that cannot be decoded"))
         else:
             skipped.append((number, "is not in the form name==version"))
     return pins, skipped
+
+
+def unpinned_line(file, names):
+    """One line for all packages of a file without an exact version: how many, and which."""
+    names = list({normalize(name): name for name in names}.values())
+    more = len(names) - MAX_LISTED
+    return (f"{file}: {len(names)} {'package has' if len(names) == 1 else 'packages have'} no exact version (==): "
+            + ", ".join(names[:MAX_LISTED]) + (f", and {more} more" if more > 0 else ""))
 
 
 def audit(tool, pins, work):
@@ -107,6 +121,15 @@ def audit(tool, pins, work):
 
 def scan_pip(project, work):
     """Return (findings, check)."""
+    unpinned = []   # one line per file, shown before the other details
+    findings, result = scan_requirements(project, work, unpinned)
+    if unpinned:
+        result["how_to_fix"] = HOW_TO_FIX
+    result["details"] = limit(unpinned + result["details"])
+    return findings, result
+
+
+def scan_requirements(project, work, unpinned):
     files = [path for path in sorted(project.rglob("*")) if path.is_file()]
     requirements = [path for path in files if is_requirements_file(path)]
     if not requirements:
@@ -129,16 +152,19 @@ def scan_pip(project, work):
             unreadable += 1
             continue
         found += [(name, line, normalize(package), version) for line, package, version in pins]
-        details += [f"{name} line {line}: cannot audit, {reason}" for line, reason in skipped]
+        if no_version := [reason.removesuffix(NO_VERSION) for _, reason in skipped if reason.endswith(NO_VERSION)]:
+            unpinned.append(unpinned_line(name, no_version))
+        details += [f"{name} line {line}: cannot audit, {reason}" for line, reason in skipped
+                    if not reason.endswith(NO_VERSION)]
     if unreadable == len(requirements):
-        return [], check("could_not_run", "Cannot audit: no requirements file could be decoded.", limit(details))
+        return [], check("could_not_run", "Cannot audit: no requirements file could be decoded.", details)
     if not found:
-        return [], check("could_not_run", "Cannot audit: no package has an exact version (==).", limit(details))
+        return [], check("could_not_run", "Cannot audit: no package has an exact version (==).", details)
 
     version = tool_version(tool, work)
     answers = audit(tool, {(package, version) for _, _, package, version in found}, work)
     if isinstance(answers, str):
-        return [], check("could_not_run", f"Cannot audit: {answers}.", limit(details), version)
+        return [], check("could_not_run", f"Cannot audit: {answers}.", details, version)
 
     rule_id = "pip-vulnerable-dependency"
     text = RULES[rule_id]
@@ -153,7 +179,7 @@ def scan_pip(project, work):
             findings.append(Finding(rule_id, text.name, text.category, text.severity, text.confidence, file, line,
                                     shorten(evidence), text.impact, text.fix, [SEVERITY_NOTE]))
     message = f"{len(answers)} packages looked up. Packages that these need, but that are not listed, are not checked."
-    return findings, check("incomplete" if details else "completed", message, limit(details), version)
+    return findings, check("incomplete" if details or unpinned else "completed", message, details, version)
 
 
 def limit(details):

@@ -2,6 +2,22 @@
 
 Only measured numbers are written here. Each section says when and how they were measured.
 
+## Audit page: shorter version message and service status (2026-12-27)
+
+Presentation only: no rule, limit or access check of the service changed. Checked on the Linux VM in Chromium with the
+real extension, service and pip-audit (online):
+
+| Situation | Shown |
+|---|---|
+| `requirements.txt` with `flask`, `requests`, `numpy` | "Could not run", one line with the count and the three names, "How to fix" |
+| `flask==2.3.3`, `requests`, `numpy` | "Partly done", one line with the two names, "How to fix", 1 finding |
+| Service stopped, then started, then back to the tab | "Service not running" with the commands, then "Service running" without a reload |
+| Another program on port 8765 | "Service not running. Another program may be using port 8765." |
+| Token header in the 5 status requests | never sent |
+
+Tests: Python 396 passed, 3 skipped; extension 155 passed. One line of `test_pip_audit_gets_only_clean_pins` was changed for
+the new wording, with the user's approval; its checks of secrets and commands are the same. **Not measured yet:** Chrome on Windows.
+
 ## Phase 9: final score on the held-out test set (measured once, 2026-12-24)
 
 `ml/notebooks/final_test_evaluation.ipynb` scored the test set **one time** with the finished extension code (the

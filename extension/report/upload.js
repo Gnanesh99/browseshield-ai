@@ -70,6 +70,15 @@ function showProblem(result) {
   }
 }
 
+// Not during an upload: the service is busy then and could answer late.
+async function checkService() {
+  if (sending) return;
+  const state = await serviceStatus();
+  if (sending) return;
+  byId("service-status").textContent = SERVICE_STATUS[state];
+  byId("service-help").classList.toggle("hidden", state === "running");
+}
+
 async function send() {
   const file = zipInput.files[0];
   clearReport();
@@ -124,6 +133,7 @@ byId("upload-form").addEventListener("submit", async (event) => {
     sending = false;
     clearConsent();   // consent is given for one upload at a time
     updateButton();
+    checkService();
   }
 });
 
@@ -142,6 +152,7 @@ byId("download").addEventListener("click", async () => {
 consentBox.addEventListener("change", updateButton);
 tokenInput.addEventListener("input", updateButton);
 
-watchServiceStatus(byId("how-to"), byId("service-status"));
+window.addEventListener("focus", checkService);
+checkService();
 tokenInput.value = localStorage.getItem(TOKEN_KEY) || "";
 updateButton();

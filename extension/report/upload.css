@@ -83,28 +83,45 @@ code {
   color: var(--muted);
 }
 
-.how-to {
+.service {
   margin-top: 24px;
+}
+
+.service h2 {
+  margin: 20px 0 4px;
+}
+
+.service:has(#service-help:not(.hidden)) {
+  padding: 16px 20px;
+  background: #fdf1d6;
+  border-radius: 10px;
+}
+
+.how-to {
+  margin-top: 16px;
   padding: 12px 20px;
   border: 1px solid var(--line);
   border-radius: 10px;
 }
 
+.service ol,
 .how-to ol {
   margin: 12px 0;
   padding-left: 20px;
 }
 
+.service p:last-child,
 .how-to p:last-child {
   margin: 0;
 }
 
+.service a,
 .how-to a {
   color: var(--accent);
 }
 
 .service-status {
-  margin: 12px 0 0;
+  margin: 0 0 4px;
   font-weight: 600;
 }
 
@@ -114,6 +131,16 @@ code {
   padding: 8px 12px;
   background: var(--ground);
   border-radius: 6px;
+}
+
+.service .command,
+.check .command {
+  background: #ffffff;
+  border: 1px solid var(--line);
+}
+
+.how-to-fix {
+  margin-top: 12px;
 }
 
 .about,

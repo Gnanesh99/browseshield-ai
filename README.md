@@ -74,7 +74,7 @@ These are the short steps for Windows. Every step in detail, and the way with WS
 4. Choose your project ZIP, tick the consent box, and click "Upload and check".
 5. Read the report. You can download it as an HTML file.
 
-"How to use Audit" on that page shows the same steps, and whether the service is running.
+The page shows "Service running" or "Service not running" at the top. "How to use Audit" shows these steps.
 
 ### Does it need the internet?
 
@@ -87,9 +87,9 @@ These are the short steps for Windows. Every step in detail, and the way with WS
 
 - Zip only your project. The folders `node_modules`, `.git`, `venv`, `.venv`, `__pycache__`, `dist`
   and `build` are skipped automatically, but they still count toward the 50 MB, so leave them out.
-- Python: only packages with an exact version (`flask==2.3.3`) can be checked. To write such a list,
-  run this in your own project's folder, with its own virtual environment active. It replaces
-  `requirements.txt`:
+- Python: only packages with an exact version (`flask==2.3.3`) can be checked. The report names the
+  others and shows how to fix it: run this in your own project's folder, with its own virtual
+  environment active. It replaces `requirements.txt`:
 
   ```powershell
   pip freeze | Out-File -Encoding utf8 requirements.txt
@@ -99,7 +99,8 @@ These are the short steps for Windows. Every step in detail, and the way with WS
 
 ### If something goes wrong
 
-- **"No answer from the service":** it is probably not running. Start it again (step 1).
+- **"Service not running" or "No answer from the service":** start it again (step 1). The page checks
+  again when you come back to its tab.
 - **"Wrong token":** copy the current token from the service window.
 - **"Code (Semgrep): Could not run":** the report gives the reason, for example that the scan was
   stopped after 120 seconds or that the path of the temporary folder is too long

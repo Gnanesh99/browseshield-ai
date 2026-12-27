@@ -48,6 +48,14 @@ function headerPart(doc, report) {
   ];
 }
 
+function howToFixPart(doc, { text, command }) {
+  return element(doc, "div", "how-to-fix", [
+    element(doc, "strong", "", "How to fix"),
+    element(doc, "p", "", text),
+    element(doc, "code", "command", command),
+  ]);
+}
+
 function checksPart(doc, report) {
   const calm = ["completed", "not_requested", "nothing_to_check"];   // anything else needs a look
   return [element(doc, "h3", "", "Checks"), element(doc, "div", "checks", report.checks.map((check) =>
@@ -55,6 +63,7 @@ function checksPart(doc, report) {
       element(doc, "strong", calm.includes(check.status) ? "" : "problem", `${check.name}: ${check.statusText}`),
       element(doc, "p", "", check.message),
       ...(check.details.length ? [textList(doc, check.details)] : []),
+      ...(check.howToFix ? [howToFixPart(doc, check.howToFix)] : []),
     ])))];
 }
 

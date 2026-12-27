@@ -13,9 +13,27 @@
   <h1>BrowseShield Audit</h1>
   <p class="intro">Check your own project before you publish it. Upload it as a ZIP file.</p>
 
-  <details id="how-to" class="how-to">
-    <summary>How to use Audit</summary>
+  <section class="service" aria-label="Audit service">
     <p id="service-status" class="service-status" role="status"></p>
+    <div id="service-help" class="hidden">
+      <p>Start it in PowerShell, in the BrowseShield folder, and keep the window open. Then come back to this tab.</p>
+      <code class="command">.\.venv\Scripts\python.exe audit_service\main.py</code>
+      <h2>First time on this computer?</h2>
+      <p>Do this once, before you start the service. It needs internet.</p>
+      <ol>
+        <li>Install Python 3.11 or newer. Install Node.js too if you want the npm check.</li>
+        <li>In PowerShell, in the BrowseShield folder, run these two commands:
+          <code class="command">py -3 -m venv .venv</code>
+          <code class="command">.\.venv\Scripts\python.exe -m pip install -r audit_service\requirements.txt</code></li>
+      </ol>
+      <p>More help, also for WSL:
+        <a href="https://github.com/Gnanesh99/browseshield-ai#browseshield-audit-how-to-use-it" target="_blank"
+          rel="noreferrer">setup steps in the README</a> (opens GitHub).</p>
+    </div>
+  </section>
+
+  <details class="how-to">
+    <summary>How to use Audit</summary>
     <ol>
       <li>Start the service in PowerShell, in the BrowseShield folder, and keep the window open:
         <code class="command">.\.venv\Scripts\python.exe audit_service\main.py</code></li>
