@@ -55,15 +55,27 @@ function showBanner(result) {
   const style = el("style");
   style.textContent = `
     :host { all: initial !important; display: block !important; }
+    * { box-sizing: border-box; }
     .box { position: fixed; top: 0; left: 0; right: 0; z-index: 2147483647;
-      font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1f2328;
-      background: #fff4e5; border-bottom: 3px solid #d4a72c; padding: 10px 16px;
-      box-shadow: 0 2px 6px rgba(0,0,0,.2); }
-    .box.high { background: #ffebe9; border-bottom-color: #cf222e; }
-    .title { font-weight: 700; margin: 0 0 4px; }
-    ul { margin: 4px 0; padding-left: 20px; }
-    .note { margin: 4px 0 0; font-size: 12px; color: #57606a; }
-    button { position: absolute; top: 8px; right: 12px; font: inherit; cursor: pointer; }`;
+      max-height: 100vh; overflow-y: auto;
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 24px; align-items: start;
+      padding: 14px max(20px, calc(50vw - 520px)) 16px;
+      font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; text-align: left; color: #16202c;
+      background: #fdf1d6; box-shadow: 0 1px 0 rgb(22 32 44 / 25%), 0 6px 20px rgb(22 32 44 / 22%); }
+    .box.high { background: #fde7e3; }
+    /* The same level bar as in the popup: two or three filled parts. */
+    .box::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 6px;
+      background: linear-gradient(90deg, #c98a00 0 66%, #cbd2da 66%); }
+    .box.high::before { background: #c62817; }
+    .title { grid-column: 1; margin: 4px 0 0; font-size: 18px; font-weight: 700; line-height: 1.3; color: #7a4d00; }
+    .high .title { color: #9c1c12; }
+    ul { grid-column: 1 / -1; margin: 4px 0 0; padding-left: 18px; max-width: 80ch; overflow-wrap: anywhere; }
+    li { margin: 2px 0; }
+    .note { grid-column: 1 / -1; margin: 4px 0 0; font-size: 13px; color: #4a5461; }
+    button { grid-column: 2; grid-row: 1; margin: 4px 0 0; padding: 7px 14px; font: inherit; font-weight: 600;
+      color: #16202c; background: #ffffff; border: 1px solid #6b7683; border-radius: 6px; cursor: pointer; }
+    button:hover { background: #eef1f4; }
+    button:focus-visible { outline: 2px solid #0f4c81; outline-offset: 2px; }`;
   const box = el("div", `box ${result.level}`);
   box.setAttribute("role", "alert");
   box.append(el("p", "title", `BrowseShield AI: ${result.text}. Think before entering a password here.`));

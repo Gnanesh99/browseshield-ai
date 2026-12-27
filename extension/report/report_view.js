@@ -21,36 +21,41 @@ function textList(doc, texts) {
     element(doc, "li", "", [element(doc, "bdi", "", text)])));
 }
 
+// Each row: label, value, tag of the value, and a fixed class name for the layout.
 function fieldList(doc, rows) {
-  return element(doc, "dl", "", rows.flatMap(([label, value, tag = "bdi"]) => [
-    element(doc, "dt", "", label),
-    element(doc, "dd", "", [element(doc, tag, "", value)]),
-  ]));
+  return element(doc, "dl", "", rows.map(([label, value, tag = "bdi", className = ""]) =>
+    element(doc, "div", className, [
+      element(doc, "dt", "", label),
+      element(doc, "dd", "", [element(doc, tag, "", value)]),
+    ])));
 }
 
 function headerPart(doc, report) {
   return [
-    element(doc, "h2", "", report.headline),
-    fieldList(doc, [
-      ["Project (ZIP file)", report.projectName],
-      ["Scan date", report.scannedAt.toLocaleString("en-GB", { dateStyle: "long", timeStyle: "long" })],
-      ...report.tools,
-      ["Rule set", report.ruleSet],
-    ]),
-    element(doc, "div", "limitations", [
-      element(doc, "h3", "", "Limitations"),
-      textList(doc, LIMITATIONS),
+    element(doc, "h2", "headline", report.headline),
+    element(doc, "div", "overview", [
+      fieldList(doc, [
+        ["Project (ZIP file)", report.projectName],
+        ["Scan date", report.scannedAt.toLocaleString("en-GB", { dateStyle: "long", timeStyle: "long" })],
+        ...report.tools,
+        ["Rule set", report.ruleSet],
+      ]),
+      element(doc, "div", "limitations", [
+        element(doc, "h3", "", "Limitations"),
+        textList(doc, LIMITATIONS),
+      ]),
     ]),
   ];
 }
 
 function checksPart(doc, report) {
-  return [element(doc, "h3", "", "Checks"), ...report.checks.map((check) =>
+  const calm = ["completed", "not_requested", "nothing_to_check"];   // anything else needs a look
+  return [element(doc, "h3", "", "Checks"), element(doc, "div", "checks", report.checks.map((check) =>
     element(doc, "div", `check ${check.status === "completed" ? "done" : "attention"}`, [
-      element(doc, "strong", "", `${check.name}: ${check.statusText}`),
+      element(doc, "strong", calm.includes(check.status) ? "" : "problem", `${check.name}: ${check.statusText}`),
       element(doc, "p", "", check.message),
       ...(check.details.length ? [textList(doc, check.details)] : []),
-    ]))];
+    ])))];
 }
 
 function findingPart(doc, finding) {
@@ -58,15 +63,15 @@ function findingPart(doc, finding) {
   return element(doc, "article", `finding ${known}`, [
     element(doc, "h4", "", finding.name),
     fieldList(doc, [
-      ["Severity", finding.severity],
+      ["Severity", finding.severity, "bdi", "severity"],
       ["Confidence", finding.confidence],
-      ["File", finding.file, "code"],
+      ["File", finding.file, "code", "file"],
       ["Line", finding.line],
-      ["Evidence (masked)", finding.evidence, "code"],
-      ["Impact", finding.impact],
-      ["Suggested fix", finding.fix],
-      ["Rule ID", finding.rule_id, "code"],
-      ...finding.notes.map((note) => ["Note", note]),
+      ["Evidence (masked)", finding.evidence, "code", "evidence"],
+      ["Impact", finding.impact, "bdi", "half"],
+      ["Suggested fix", finding.fix, "bdi", "half"],
+      ["Rule ID", finding.rule_id, "code", "wide"],
+      ...finding.notes.map((note) => ["Note", note, "bdi", "wide"]),
     ]),
   ]);
 }
