@@ -1,4 +1,4 @@
-# browseshield-ai
+# browseshield-ai (V1)
 
 BrowseShield AI is a Chrome extension with two parts:
 
