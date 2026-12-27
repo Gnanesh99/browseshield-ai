@@ -72,6 +72,7 @@ function buildReport(result, projectName) {
     statusText: STATUS_TEXT[check.status] || `Not complete (unknown status: ${check.status})`,
     message: check.message,
     details: check.details,
+    howToFix: check.how_to_fix || null,   // { text, command }, only for some checks
   }));
   const scannedAt = new Date(result.scanned_at);
   if (Number.isNaN(scannedAt.getTime())) throw new Error("The answer has no scan date");

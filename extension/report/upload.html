@@ -11,58 +11,100 @@
 <body>
 <main>
   <h1>BrowseShield Audit</h1>
-  <p>Check your own project before you publish it. Upload it as a ZIP file.</p>
+  <p class="intro">Check your own project before you publish it. Upload it as a ZIP file.</p>
 
-  <section>
-    <h2>What happens to your project</h2>
-    <ul>
-      <li>The ZIP goes only to the BrowseShield Audit service on this computer
-        (<code>127.0.0.1</code>). Your code is not sent to the internet.</li>
-      <li>The service checks the ZIP and unpacks it into a temporary folder. It never runs
-        your files.</li>
-      <li>The temporary folder is deleted when the check ends.</li>
-    </ul>
+  <section class="service" aria-label="Audit service">
+    <p id="service-status" class="service-status" role="status"></p>
+    <div id="service-help" class="hidden">
+      <p>Start it in PowerShell, in the BrowseShield folder, and keep the window open. Then come back to this tab.</p>
+      <code class="command">.\.venv\Scripts\python.exe audit_service\main.py</code>
+      <h2>First time on this computer?</h2>
+      <p>Do this once, before you start the service. It needs internet.</p>
+      <ol>
+        <li>Install Python 3.11 or newer. Install Node.js too if you want the npm check.</li>
+        <li>In PowerShell, in the BrowseShield folder, run these two commands:
+          <code class="command">py -3 -m venv .venv</code>
+          <code class="command">.\.venv\Scripts\python.exe -m pip install -r audit_service\requirements.txt</code></li>
+      </ol>
+      <p>More help, also for WSL:
+        <a href="https://github.com/Gnanesh99/browseshield-ai#browseshield-audit-how-to-use-it" target="_blank"
+          rel="noreferrer">setup steps in the README</a> (opens GitHub).</p>
+    </div>
+  </section>
 
-    <h2>What will be scanned</h2>
-    <ul>
-      <li><strong>Code, without internet:</strong> JavaScript, TypeScript and Python code and
-        configuration files, for secrets, unsafe HTML, code run from text, SQL built from strings,
-        open CORS, debug mode, missing security headers and routes without a visible login check.</li>
-      <li><strong>Dependencies, only if you select it below:</strong> known vulnerabilities in the
-        packages of <code>package-lock.json</code> and <code>requirements.txt</code>.</li>
-      <li><strong>Unpacked:</strong> code, HTML, CSS, configuration (including <code>.env</code>),
-        dependency and text files.</li>
-      <li><strong>Skipped:</strong> other file types, and the folders <code>node_modules</code>,
-        <code>.git</code>, <code>venv</code>, <code>.venv</code>, <code>__pycache__</code>, <code>dist</code> and
-        <code>build</code>.</li>
-      <li><strong>Limits:</strong> 50 MB ZIP, 200 MB unpacked, 5,000 unpacked files.</li>
-    </ul>
-    <p>These checks cannot find every vulnerability. A result without findings is not a guarantee.</p>
+  <details class="how-to">
+    <summary>How to use Audit</summary>
+    <ol>
+      <li>Start the service in PowerShell, in the BrowseShield folder, and keep the window open:
+        <code class="command">.\.venv\Scripts\python.exe audit_service\main.py</code></li>
+      <li>Copy the token it prints and paste it below. After the first upload this extension remembers it.</li>
+      <li>Choose your project ZIP, tick the consent box and click "Upload and check".</li>
+      <li>Read the report. You can download it as an HTML file.</li>
+    </ol>
+    <p><strong>Internet:</strong> only needed if you select the online dependency check.</p>
+    <p>First time, or using WSL? See the
+      <a href="https://github.com/Gnanesh99/browseshield-ai#browseshield-audit-how-to-use-it" target="_blank"
+        rel="noreferrer">setup steps in the README</a> (opens GitHub).</p>
+  </details>
+
+  <section class="about">
+    <div>
+      <h2>What happens to your project</h2>
+      <ul>
+        <li>The ZIP goes only to the BrowseShield Audit service on this computer
+          (<code>127.0.0.1</code>). Your code is not sent to the internet.</li>
+        <li>The service checks the ZIP and unpacks it into a temporary folder. It never runs
+          your files.</li>
+        <li>The temporary folder is deleted when the check ends.</li>
+      </ul>
+    </div>
+
+    <div>
+      <h2>What will be scanned</h2>
+      <ul>
+        <li><strong>Code, without internet:</strong> JavaScript, TypeScript and Python code and
+          configuration files, for secrets, unsafe HTML, code run from text, SQL built from strings,
+          open CORS, debug mode, missing security headers and routes without a visible login check.</li>
+        <li><strong>Dependencies, only if you select it below:</strong> known vulnerabilities in the
+          packages of <code>package-lock.json</code> and <code>requirements.txt</code>.</li>
+        <li><strong>Unpacked:</strong> code, HTML, CSS, configuration (including <code>.env</code>),
+          dependency and text files.</li>
+        <li><strong>Skipped:</strong> other file types, and the folders <code>node_modules</code>,
+          <code>.git</code>, <code>venv</code>, <code>.venv</code>, <code>__pycache__</code>, <code>dist</code> and
+          <code>build</code>.</li>
+        <li><strong>Limits:</strong> 50 MB ZIP, 200 MB unpacked, 5,000 unpacked files.</li>
+      </ul>
+      <p>These checks cannot find every vulnerability. A result without findings is not a guarantee.</p>
+    </div>
   </section>
 
   <form id="upload-form">
-    <label for="token">Token</label>
-    <input id="token" type="password" autocomplete="off" spellcheck="false" aria-describedby="token-help">
-    <p id="token-help" class="note">Shown in the service window when it starts. Saved in this
-      extension, so you paste it only once.</p>
+    <div>
+      <label for="token">Token</label>
+      <input id="token" type="password" autocomplete="off" spellcheck="false" aria-describedby="token-help">
+      <p id="token-help" class="note">Shown in the service window when it starts. Saved in this
+        extension, so you paste it only once.</p>
 
-    <label for="zip">Project ZIP</label>
-    <input id="zip" type="file" accept=".zip">
+      <label for="zip">Project ZIP</label>
+      <input id="zip" type="file" accept=".zip">
+    </div>
 
-    <label class="consent">
-      <input id="consent" type="checkbox">
-      <span>I own this project or have permission to check it, and I agree that the service on this
-        computer unpacks and checks it.</span>
-    </label>
+    <div>
+      <label class="consent">
+        <input id="consent" type="checkbox">
+        <span>I own this project or have permission to check it, and I agree that the service on this
+          computer unpacks and checks it.</span>
+      </label>
 
-    <label class="consent">
-      <input id="online" type="checkbox">
-      <span><strong>Optional: also check dependencies online.</strong> This sends the names and
-        versions of your packages, <strong>including private package names</strong>, to
-        <code>registry.npmjs.org</code> and <code>pypi.org</code>. Your code is not sent.</span>
-    </label>
+      <label class="consent">
+        <input id="online" type="checkbox">
+        <span><strong>Optional: also check dependencies online.</strong> This sends the names and
+          versions of your packages, <strong>including private package names</strong>, to
+          <code>registry.npmjs.org</code> and <code>pypi.org</code>. Your code is not sent.</span>
+      </label>
 
-    <button id="send" type="submit" disabled>Upload and check</button>
+      <button id="send" type="submit" disabled>Upload and check</button>
+    </div>
   </form>
 
   <section id="result" class="result hidden" aria-live="polite">
@@ -85,6 +127,7 @@
 <script src="report.js"></script>
 <script src="report_view.js"></script>
 <script src="report_file.js"></script>
+<script src="service_status.js"></script>
 <script src="upload.js"></script>
 </body>
 </html>

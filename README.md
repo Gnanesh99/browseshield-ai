@@ -33,9 +33,83 @@ Or on GitHub: **Code**, then **Download ZIP**, and unpack it.
 2. Click **Load unpacked** and choose the folder `extension` inside the project.
 3. Reload pages that were already open. Click the BrowseShield AI icon to see the result for a page.
 
-Protect works now. Audit also needs the service below.
+Protect works now. Audit also needs a small service, see the next section.
 
-## Audit service
+## BrowseShield Audit: how to use it
+
+Audit checks a ZIP of your own project for common security problems. It is not a guarantee: finding
+nothing does not mean the project is secure.
+
+Protect (the page warnings) works from the extension alone. Audit also needs a small program (the
+"service") on your computer, so your source code never leaves your computer.
+
+These are the short steps for Windows. Every step in detail, and the way with WSL, is in
+[Audit service: setup in detail](#audit-service-setup-in-detail).
+
+### One-time setup (needs internet)
+
+1. [Install the extension](#install-the-extension-protect).
+2. Install [Python](https://www.python.org/downloads/windows/) 3.11 or newer. Install
+   [Node.js](https://nodejs.org/) too if you want the npm check.
+3. In the BrowseShield folder (`browseshield-ai`), in PowerShell:
+
+   ```powershell
+   py -3 -m venv .venv
+   ```
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m pip install -r audit_service\requirements.txt
+   ```
+
+### Each time you use it
+
+1. Start the service, in the same folder, and keep the window open (Ctrl+C stops it):
+
+   ```powershell
+   .\.venv\Scripts\python.exe audit_service\main.py
+   ```
+
+2. Copy the token it prints. You paste it once: after the first upload the extension remembers it.
+3. Click the BrowseShield AI icon, then "Check your own project (Audit)".
+4. Choose your project ZIP, tick the consent box, and click "Upload and check".
+5. Read the report. You can download it as an HTML file.
+
+The page shows "Service running" or "Service not running" at the top. "How to use Audit" shows these steps.
+
+### Does it need the internet?
+
+- **ZIP checks and code scan:** no, fully offline.
+- **Dependency checks (npm, Python):** yes, and they only run if you tick "Optional: also check
+  dependencies online". The names and versions of your packages, including private package names, are
+  sent to `registry.npmjs.org` and `pypi.org`. Your code is not sent.
+
+### Tips for better results
+
+- Zip only your project. The folders `node_modules`, `.git`, `venv`, `.venv`, `__pycache__`, `dist`
+  and `build` are skipped automatically, but they still count toward the 50 MB, so leave them out.
+- Python: only packages with an exact version (`flask==2.3.3`) can be checked. The report names the
+  others and shows how to fix it: run this in your own project's folder, with its own virtual
+  environment active. It replaces `requirements.txt`:
+
+  ```powershell
+  pip freeze | Out-File -Encoding utf8 requirements.txt
+  ```
+
+- npm: include `package-lock.json`. Without it the npm packages cannot be checked.
+
+### If something goes wrong
+
+- **"Service not running" or "No answer from the service":** start it again (step 1). The page checks
+  again when you come back to its tab.
+- **"Wrong token":** copy the current token from the service window.
+- **"Code (Semgrep): Could not run":** the report gives the reason, for example that the scan was
+  stopped after 120 seconds or that the path of the temporary folder is too long
+  ([fix](#a-windows-powershell)). Semgrep calls its Windows version a beta; if it keeps failing, use
+  [WSL, section B](#b-wsl-ubuntu).
+- **"ZIP too large" or "ZIP rejected":** the page gives the reason. The limits are 50 MB for the ZIP,
+  200 MB unpacked and 5,000 unpacked files.
+
+## Audit service: setup in detail
 
 The Audit page needs a small service running on your computer. It unpacks your ZIP into
 a temporary folder, checks it, deletes it, and returns the findings.

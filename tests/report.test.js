@@ -120,6 +120,18 @@ test("every check is shown with its status and reasons", () => {
   assert.match(render(answer({ checks: [check("odd")] })).text, /Not complete \(unknown status: odd\)/);
 });
 
+test("'How to fix' is shown on the page and in the download, only as text", () => {
+  const how_to_fix = { text: "Run <b>this</b>", command: "pip freeze | Out-File -Encoding utf8 requirements.txt" };
+  for (const interactive of [true, false]) {
+    const page = render(answer({ checks: [check("could_not_run", { how_to_fix })] }), { interactive });
+    assert.ok(page.text.includes("Could not run"));
+    assert.ok(page.text.includes(`How to fix${how_to_fix.text}${how_to_fix.command}`));
+    assert.ok(page.all.some((node) => node.tag === "code" && node.text === how_to_fix.command));
+    assert.ok(!page.all.some((node) => node.tag === "b"));
+  }
+  assert.doesNotMatch(render(answer()).text, /How to fix/);
+});
+
 // --- Header ------------------------------------------------------------------------
 
 test("project, date, versions and rule set are on the page and in the download", () => {

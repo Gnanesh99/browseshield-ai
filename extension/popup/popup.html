@@ -9,22 +9,23 @@
 </head>
 <body>
   <h1>BrowseShield AI</h1>
+
+  <section class="verdict" aria-labelledby="risk-title">
+    <h2 id="risk-title">Risk level</h2>
+    <p id="risk-level" class="level">Loading…</p>
+    <ul id="risk-reasons" class="reasons hidden"></ul>
+    <p class="note">This is an automatic estimate, not a guarantee. Check the address before entering any details.</p>
+  </section>
+
   <p class="label">Current tab</p>
   <p id="tab-url" class="url">Loading…</p>
 
-  <h2>Risk level</h2>
-  <p id="risk-level" class="level">Loading…</p>
-  <ul id="risk-reasons" class="reasons hidden"></ul>
-  <p class="note">This is an automatic estimate, not a guarantee. Check the address before entering any details.</p>
-
-  <p class="audit"><a href="../report/upload.html" target="_blank">Check your own project (Audit)</a></p>
-
-  <h2>Page rules</h2>
-  <p id="rules-status" class="status">Loading…</p>
-  <table id="rules-table" class="hidden"><tbody></tbody></table>
-
   <details>
     <summary>Details</summary>
+    <h2>Page rules</h2>
+    <p id="rules-status" class="status">Loading…</p>
+    <table id="rules-table" class="hidden"><tbody></tbody></table>
+
     <h2>Model</h2>
     <p id="model-status" class="status">Loading…</p>
     <p id="model-probability" class="probability hidden"></p>
@@ -33,6 +34,8 @@
     <p id="features-status" class="status">Loading…</p>
     <table id="features-table" class="hidden"><tbody></tbody></table>
   </details>
+
+  <p class="audit"><a href="../report/upload.html" target="_blank">Check your own project (Audit)</a></p>
 
   <script src="../features.js"></script>
   <script src="../brand.js"></script>
