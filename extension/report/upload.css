@@ -83,6 +83,39 @@ code {
   color: var(--muted);
 }
 
+.how-to {
+  margin-top: 24px;
+  padding: 12px 20px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.how-to ol {
+  margin: 12px 0;
+  padding-left: 20px;
+}
+
+.how-to p:last-child {
+  margin: 0;
+}
+
+.how-to a {
+  color: var(--accent);
+}
+
+.service-status {
+  margin: 12px 0 0;
+  font-weight: 600;
+}
+
+.command {
+  display: block;
+  margin-top: 4px;
+  padding: 8px 12px;
+  background: var(--ground);
+  border-radius: 6px;
+}
+
 .about,
 form {
   display: grid;

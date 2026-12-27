@@ -142,5 +142,6 @@ byId("download").addEventListener("click", async () => {
 consentBox.addEventListener("change", updateButton);
 tokenInput.addEventListener("input", updateButton);
 
+watchServiceStatus(byId("how-to"), byId("service-status"));
 tokenInput.value = localStorage.getItem(TOKEN_KEY) || "";
 updateButton();
